@@ -30,7 +30,7 @@ const STATUT_LABEL = {"a-faire": "À faire", "en-cours": "En cours", "fait": "Fa
 const WIRES = ["marron", "noir", "gris", "bleu", "vertjaune", "violet", "rouge"];
 const WIRE_LABEL = {marron: "Marron", noir: "Noir", gris: "Gris", bleu: "Bleu", vertjaune: "Vert-jaune", violet: "Violet", rouge: "Rouge"};
 const SEMAINES = {ecole: "École", entreprise: "Entreprise", conges: "Congés", examens: "Examens"};
-const NODE_KEYS = ["parent", "type", "titre", "texte", "info", "date", "heure", "fin", "dateFin", "lieu", "statut", "couleur", "ordre", "corbeille", "epingle", "rappel", "rappelMode", "rappelDuree", "rappelFois", "rappelEcart", "repete", "evaluations"];
+const NODE_KEYS = ["parent", "type", "titre", "texte", "info", "date", "heure", "fin", "dateFin", "lieu", "statut", "couleur", "ordre", "corbeille", "epingle", "rappel", "rappelMode", "rappelDuree", "rappelFois", "rappelEcart", "repete", "evaluations", "lie", "lieDate"];
 const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HEURE_RE = /^\d{2}:\d{2}$/;
@@ -105,6 +105,9 @@ function cleanNode(id, v) {
     rappelEcart: entreOuNul(v.rappelEcart, 1, 120),
     repete: cleanRepete(v.repete),
     evaluations: cleanEvals(v.evaluations),
+    // 2.5 : une tâche peut être « pour » un cours ou un contrôle (id de l'événement, date de l'occurrence).
+    lie: ID_RE.test(str(v.lie)) ? v.lie : "",
+    lieDate: DATE_RE.test(str(v.lieDate)) ? v.lieDate : "",
     cree: str(v.cree), maj: str(v.maj), majPar: str(v.majPar)
   };
 }
@@ -141,6 +144,9 @@ function donneesDepart() {
 }
 function charger() {
   const raw = A ? str(natif("charger")) : (lsGet("tableau.data") || "");
+  // Appli encore verrouillée : Android refuse de donner le tableau. Rien ne doit être écrit par-dessus.
+  if (raw === "#verrou#") { S.lectureSeule = true; D = donneesDepart(); reindexer(); return; }
+  S.lectureSeule = false;
   let d = null, neuf = false;
   if (raw) { try { d = JSON.parse(raw); } catch (e) { d = null; } }
   if (!d || typeof d !== "object" || !d.nodes || typeof d.nodes !== "object") {
@@ -181,6 +187,7 @@ function migrer(d) {
   return change;
 }
 function ecrire() {
+  if (S.lectureSeule) return false;
   const json = JSON.stringify(D);
   return A ? !!natif("enregistrer", json) : lsSet("tableau.data", json);
 }
@@ -473,7 +480,8 @@ const POUR_CLAUDE = "Réponds avec un seul bloc JSON qui commence par {\"format\
   + "Champs d’un élément : parent (id du dossier ou \"root\"), type (dossier|note|tache|evenement), titre, texte (markdown simple, « - [ ] » pour une case), info, "
   + "date (AAAA-MM-JJ), heure et fin (HH:MM), dateFin (événement sur plusieurs jours), lieu, statut (a-faire|en-cours|fait), couleur (marron|noir|gris|bleu|vertjaune|violet|rouge), "
   + "rappel (minutes avant, -1 pour aucun), rappelMode (discret|vibreur|sonnerie|alarme), rappelDuree (secondes de sonnerie ou vibration en boucle, 0 = une fois), rappelFois (nombre de rappels), rappelEcart (minutes entre deux rappels), repete ({freq: jour|semaine|mois, intervalle, jours [1=lundi…7], jusqua, sauf [dates], semaines: ecole|entreprise}), "
-  + "evaluations ([{titre, note, sur, coef, date}]), epingle. Nouvel id : minuscules, chiffres et tirets.";
+  + "evaluations ([{titre, note, sur, coef, date}]), epingle, lie (tâche : id du cours ou du contrôle pour lequel elle est à faire) et lieDate (AAAA-MM-JJ de cette occurrence). Nouvel id : minuscules, chiffres et tirets. "
+  + "Si « cle » est présent, le code peut aussi arriver en envoi privé : chiffré pour cette clé (outils/envoyer.py du dépôt de l’appli) et publié sur le site, l’appli le récupère toute seule. « envois » dit ce que Nathan en a fait.";
 function compactNode(n) {
   const o = {id: n.id};
   for (const k of NODE_KEYS) {
@@ -511,6 +519,10 @@ function exportObjet() {
     fichiers: [...S.F.values()].filter(f => !f.corbeille).map(f => ({id: f.id, parent: f.parent || "", nom: f.nom, type: f.mime, taille: f.taille, pages: f.pages || undefined})),
     nodes: [...S.N.values()].map(compactNode)
   };
+  const cle = A && typeof A.cleEtat === "function" ? etatCle() : {};
+  if (cle.existe) o.cle = {id: cle.id, publique: cle.publique};
+  const vus = reglagesEnvois().vus;
+  if (Object.keys(vus).length) o.envois = vus;
   const plantage = str(natif("dernierPlantage"));
   if (ERREURS.length || plantage) o.erreurs = {page: ERREURS, plantage: plantage ? plantage.slice(0, 4000) : undefined};
   return o;
@@ -575,9 +587,11 @@ function coerce(k, v) {
   if (k === "rappelFois") return entreOuNul(v, 1, 10);
   if (k === "rappelEcart") return entreOuNul(v, 1, 120);
   if (k === "rappelMode") return MODES_RAPPEL[v] ? v : "";
+  if (k === "lie") return ID_RE.test(str(v)) ? str(v) : "";
+  if (k === "lieDate") return DATE_RE.test(str(v)) ? str(v) : "";
   return str(v);
 }
-const blankNode = now => ({parent: "root", type: "note", titre: "", texte: "", info: "", date: "", heure: "", fin: "", dateFin: "", lieu: "", statut: "", couleur: "", ordre: 0, corbeille: false, epingle: false, rappel: null, rappelMode: "", rappelDuree: null, rappelFois: null, rappelEcart: null, repete: null, evaluations: [], cree: now, maj: now, majPar: ""});
+const blankNode = now => ({parent: "root", type: "note", titre: "", texte: "", info: "", date: "", heure: "", fin: "", dateFin: "", lieu: "", statut: "", couleur: "", ordre: 0, corbeille: false, epingle: false, rappel: null, rappelMode: "", rappelDuree: null, rappelFois: null, rappelEcart: null, repete: null, evaluations: [], lie: "", lieDate: "", cree: now, maj: now, majPar: ""});
 const titreDe = id => { const n = D.nodes[id]; return n ? (str(n.titre) || "Sans titre") : id; };
 function apercuChangements(c) {
   const l = [];

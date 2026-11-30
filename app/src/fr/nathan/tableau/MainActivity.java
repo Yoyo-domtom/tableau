@@ -1,6 +1,7 @@
 package fr.nathan.tableau;
 
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipDescription;
@@ -15,6 +16,7 @@ import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.view.View;
@@ -57,6 +59,7 @@ public class MainActivity extends Activity {
     private static final int REQ_SAUVEGARDE = 13;
     private static final int REQ_RESTAURATION = 14;
     private static final int REQ_NOTIF = 15;
+    private static final int REQ_SECOURS = 16;
     private static final int PAPER_LIGHT = 0xFFF1F4F6;
     private static final int PAPER_DARK = 0xFF0D1319;
     private static final int SHEET_LIGHT = 0xFFFFFFFF;
@@ -68,13 +71,21 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private boolean pagePrete = false;
     private final ArrayList<String> enAttente = new ArrayList<String>();
+    /** Code d'accès : l'appli est fermée tant que le bon code (ou l'empreinte) n'a pas été donné. */
+    private volatile boolean verrouille = false;
+    private long quitte = 0;
+    /** Sortie vers un sélecteur, l'appareil photo, un réglage… lancée par l'appli : pas de verrouillage au retour. */
+    private long interneDepuis = 0;
 
     @Override
     protected void onCreate(Bundle etat) {
         super.onCreate(etat);
         Journal.installer(getApplicationContext());
         prefs = getSharedPreferences("etat", MODE_PRIVATE);
+        verrouille = Securite.actif(this);
+        prefs.edit().remove("secours.ok").apply();
         appliquerBarres();
+        appliquerRecents();
         nettoyerTmp();
 
         web = new WebView(this);
@@ -103,8 +114,59 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        // Retour par un partage ou une notification : on verrouille d'abord, le contenu reçu attend le code.
+        verifierVerrouRetour();
         traiterIntent(intent);
     }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        verifierVerrouRetour();
+    }
+
+    /** Au retour dans l'appli : verrouillée si elle est restée ailleurs plus longtemps que le délai choisi. */
+    private void verifierVerrouRetour() {
+        if (!Securite.actif(this) || verrouille || quitte == 0) {
+            voile(false);
+            return;
+        }
+        long absent = SystemClock.elapsedRealtime() - quitte;
+        boolean interne = interneDepuis > 0 && SystemClock.elapsedRealtime() - interneDepuis < 10 * 60 * 1000L;
+        interneDepuis = 0;
+        quitte = 0;
+        if (!interne && absent >= Securite.delai(this) * 60000L) {
+            verrouille = true;
+            versPage("verrou", Securite.etat(this, true, Biometrie.disponible(this)));
+        } else {
+            voile(false);
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (Securite.actif(this) && !verrouille) {
+            quitte = SystemClock.elapsedRealtime();
+            voile(true);
+        }
+    }
+
+    /** Cache le contenu pendant que l'appli est en arrière-plan (code d'accès actif) ; le retire au retour si rien n'est à verrouiller. */
+    private void voile(boolean mettre) {
+        if (web == null || !pagePrete) return;
+        web.evaluateJavascript("window.tableauVoile&&tableauVoile(" + mettre + ")", null);
+    }
+
+    /** Pas d'aperçu du contenu dans les applis récentes quand le code d'accès est actif (Android 13+). */
+    void appliquerRecents() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        try {
+            Activity.class.getMethod("setRecentsScreenshotEnabled", boolean.class).invoke(this, !Securite.actif(this));
+        } catch (Throwable ignored) { }
+    }
+
+    private void sortieInterne() { interneDepuis = SystemClock.elapsedRealtime(); }
 
     @Override
     public void onWindowFocusChanged(boolean focus) {
@@ -317,6 +379,7 @@ public class MainActivity extends Activity {
     // ---------- choix de fichiers, photo, sauvegarde ----------
 
     private void lancerChoix(String mode, String cible, String ctx) {
+        sortieInterne();
         prefs.edit().putString("choix.cible", cible == null ? "" : cible).putString("choix.ctx", ctx == null ? "" : ctx).apply();
         try {
             if ("photo".equals(mode)) {
@@ -444,6 +507,8 @@ public class MainActivity extends Activity {
                     versPage("sauvegarde", Sauvegarde.exporter(app, u));
                 }
             }).start();
+        } else if (req == REQ_SECOURS) {
+            finSecours(res == RESULT_OK);
         } else if (req == REQ_RESTAURATION) {
             if (res != RESULT_OK || data == null || data.getData() == null) return;
             final Uri u = data.getData();
@@ -459,6 +524,29 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
         if (req == REQ_NOTIF) envoyerEtatNotifications();
+    }
+
+    private void finBio(boolean ok, String raison) {
+        if (ok) verrouille = false;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("ok", ok);
+            o.put("raison", raison == null ? "" : raison);
+            versPage("verrou-bio", o);
+        } catch (Exception ignored) { }
+    }
+
+    private void finSecours(boolean ok) {
+        if (ok) {
+            verrouille = false;
+            prefs.edit().putBoolean("secours.ok", true).apply();
+        }
+        try {
+            JSONObject o = new JSONObject();
+            o.put("ok", ok);
+            o.put("possible", Securite.telephoneProtege(this));
+            versPage("verrou-secours", o);
+        } catch (Exception ignored) { }
     }
 
     private void envoyerEtatNotifications() {
@@ -553,7 +641,7 @@ public class MainActivity extends Activity {
 
     public class Pont {
         @JavascriptInterface
-        public String charger() { return Stockage.charger(MainActivity.this); }
+        public String charger() { return verrouille ? "#verrou#" : Stockage.charger(MainActivity.this); }
 
         @JavascriptInterface
         public boolean enregistrer(String json) { return Stockage.enregistrer(MainActivity.this, json); }
@@ -673,6 +761,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String majInstaller() {
             if (!MiseAJour.apk(MainActivity.this).exists()) return "absent";
+            sortieInterne();
             if (!MiseAJour.installationAutorisee(MainActivity.this)) {
                 runOnUiThread(new Runnable() {
                     @Override
@@ -844,6 +933,7 @@ public class MainActivity extends Activity {
                 public void run() {
                     if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(PERM_NOTIF) != PackageManager.PERMISSION_GRANTED) {
                         prefs.edit().putBoolean("notif.demandee", true).apply();
+                        sortieInterne();
                         requestPermissions(new String[]{PERM_NOTIF}, REQ_NOTIF);
                     } else {
                         envoyerEtatNotifications();
@@ -857,6 +947,7 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
+                    sortieInterne();
                     try {
                         Intent it;
                         if (Build.VERSION.SDK_INT >= 26) {
@@ -885,6 +976,7 @@ public class MainActivity extends Activity {
                         it.addCategory(Intent.CATEGORY_OPENABLE);
                         it.setType("application/zip");
                         it.putExtra(Intent.EXTRA_TITLE, nom == null || nom.length() == 0 ? "Tableau-sauvegarde.zip" : nom);
+                        sortieInterne();
                         startActivityForResult(it, REQ_SAUVEGARDE);
                     } catch (Exception e) {
                         Toast.makeText(MainActivity.this, "Impossible d’ouvrir l’enregistrement de fichiers", Toast.LENGTH_SHORT).show();
@@ -903,6 +995,7 @@ public class MainActivity extends Activity {
                         it.addCategory(Intent.CATEGORY_OPENABLE);
                         it.setType("*/*");
                         it.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
+                        sortieInterne();
                         startActivityForResult(it, REQ_RESTAURATION);
                     } catch (Exception e) {
                         Toast.makeText(MainActivity.this, "Impossible d’ouvrir le choix de fichier", Toast.LENGTH_SHORT).show();
@@ -928,6 +1021,211 @@ public class MainActivity extends Activity {
             try {
                 prefs.edit().putLong("attente.claude", Long.parseLong(jusqua)).apply();
             } catch (Exception ignored) { }
+        }
+
+        // ---------- code d'accès ----------
+
+        @JavascriptInterface
+        public String verrouEtat() { return Securite.etat(MainActivity.this, verrouille, Biometrie.disponible(MainActivity.this)).toString(); }
+
+        /** Code tapé sur l'écran de verrouillage : "ok", "faux:<n>" ou "attente:<ms>". */
+        @JavascriptInterface
+        public String verrouEssayer(String code) {
+            if (!Securite.actif(MainActivity.this)) {
+                verrouille = false;
+                return "ok";
+            }
+            String r = Securite.verifier(MainActivity.this, code);
+            if ("ok".equals(r)) verrouille = false;
+            return r;
+        }
+
+        /** Nouveau code ; s'il y en a déjà un, l'ancien est demandé. "ok", "invalide" ou la réponse de la vérification. */
+        @JavascriptInterface
+        public String verrouDefinir(String ancien, String nouveau) {
+            if (verrouille) return "verrouille";
+            if (!Securite.codeValide(nouveau)) return "invalide";
+            if (Securite.actif(MainActivity.this)) {
+                String r = Securite.verifier(MainActivity.this, ancien);
+                if (!"ok".equals(r)) return r;
+            }
+            if (!Securite.definir(MainActivity.this, nouveau)) return "erreur";
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() { appliquerRecents(); }
+            });
+            return "ok";
+        }
+
+        /** Après un secours par le verrouillage du téléphone : nouveau code sans l'ancien. */
+        @JavascriptInterface
+        public String verrouRedefinir(String nouveau) {
+            if (verrouille || !prefs.getBoolean("secours.ok", false)) return "refuse";
+            if (!Securite.definir(MainActivity.this, nouveau)) return "invalide";
+            prefs.edit().putBoolean("secours.ok", false).apply();
+            return "ok";
+        }
+
+        @JavascriptInterface
+        public String verrouDesactiver(String code) {
+            if (verrouille) return "verrouille";
+            String r = Securite.verifier(MainActivity.this, code);
+            if (!"ok".equals(r)) return r;
+            Securite.desactiver(MainActivity.this);
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() { appliquerRecents(); }
+            });
+            return "ok";
+        }
+
+        @JavascriptInterface
+        public void verrouReglages(String json) {
+            if (verrouille) return;
+            try {
+                JSONObject o = new JSONObject(json);
+                SharedPreferences.Editor e = Securite.prefs(MainActivity.this).edit();
+                if (o.has("bio")) e.putBoolean("bio", o.getBoolean("bio") && Biometrie.disponible(MainActivity.this));
+                if (o.has("delai")) {
+                    int d = o.getInt("delai");
+                    for (int x : Securite.DELAIS) if (x == d) e.putInt("delai", d);
+                }
+                if (o.has("prenom")) {
+                    String p = o.optString("prenom", "");
+                    e.putString("prenom", p.length() > 40 ? p.substring(0, 40) : p);
+                }
+                e.apply();
+            } catch (Exception ignored) { }
+        }
+
+        /** Empreinte ou visage ; réponse dans Native.recevoir("verrou-bio", {ok, raison}). */
+        @JavascriptInterface
+        public void verrouBio() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (!Biometrie.disponible(MainActivity.this) || !Securite.biometrie(MainActivity.this)) {
+                        finBio(false, "indisponible");
+                        return;
+                    }
+                    try {
+                        Biometrie.demander(MainActivity.this, false, "Ouvrir le Tableau", null, new Biometrie.Resultat() {
+                            @Override
+                            public void fini(boolean ok, String raison) { finBio(ok, raison); }
+                        });
+                    } catch (Throwable t) {
+                        finBio(false, "erreur");
+                    }
+                }
+            });
+        }
+
+        /** Code oublié : le verrouillage du téléphone (code, schéma, empreinte) ouvre l'appli et permet de choisir un nouveau code. */
+        @JavascriptInterface
+        public void verrouSecours() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (!Securite.telephoneProtege(MainActivity.this)) {
+                        finSecours(false);
+                        return;
+                    }
+                    try {
+                        if (Build.VERSION.SDK_INT >= 30) {
+                            Biometrie.demander(MainActivity.this, true, "Code oublié", "Déverrouille avec le code de ton téléphone", new Biometrie.Resultat() {
+                                @Override
+                                public void fini(boolean ok, String raison) { finSecours(ok); }
+                            });
+                        } else {
+                            KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+                            @SuppressWarnings("deprecation")
+                            Intent it = km == null ? null : km.createConfirmDeviceCredentialIntent("Code oublié", "Déverrouille avec le code de ton téléphone");
+                            if (it == null) {
+                                finSecours(false);
+                                return;
+                            }
+                            sortieInterne();
+                            startActivityForResult(it, REQ_SECOURS);
+                        }
+                    } catch (Throwable t) {
+                        finSecours(false);
+                    }
+                }
+            });
+        }
+
+        // ---------- envois privés de Claude ----------
+
+        @JavascriptInterface
+        public String cleEtat() { return Coffre.etat(MainActivity.this).toString(); }
+
+        /** Crée la clé du téléphone (quelques secondes) ; réponse dans Native.recevoir("cle", {ok, ...}). */
+        @JavascriptInterface
+        public void cleCreer() {
+            if (verrouille) return;
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    JSONObject o;
+                    try {
+                        Coffre.creer(getApplicationContext());
+                        o = Coffre.etat(getApplicationContext());
+                        o.put("ok", true);
+                    } catch (Throwable e) {
+                        o = Coffre.etat(getApplicationContext());
+                        try { o.put("ok", false); } catch (Exception ignored) { }
+                    }
+                    versPage("cle", o);
+                }
+            }).start();
+        }
+
+        /** Lit la liste des envois sur le site ; réponse dans Native.recevoir("envois", {ok, texte | erreur}). */
+        @JavascriptInterface
+        public void envoisLire(final String adresse) {
+            if (verrouille) return;
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    JSONObject o = new JSONObject();
+                    try {
+                        if (!MiseAJour.adresseValide(adresse)) throw new java.io.IOException("adresse");
+                        o.put("texte", MiseAJour.lireTexte(adresse));
+                        o.put("ok", true);
+                    } catch (Throwable e) {
+                        try {
+                            o.put("ok", false);
+                            o.put("erreur", MiseAJour.raison(e));
+                        } catch (Exception ignored) { }
+                    }
+                    versPage("envois", o);
+                }
+            }).start();
+        }
+
+        /** Télécharge un envoi et l'ouvre avec la clé du téléphone ; réponse dans Native.recevoir("envoi", {ok, id, texte | erreur}). */
+        @JavascriptInterface
+        public void envoiOuvrir(final String adresse, final String id) {
+            if (verrouille) return;
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    JSONObject o = new JSONObject();
+                    try {
+                        o.put("id", id);
+                        if (!MiseAJour.adresseValide(adresse)) throw new java.io.IOException("adresse");
+                        String clair = Coffre.ouvrir(MiseAJour.lireTexte(adresse));
+                        o.put("texte", clair);
+                        o.put("ok", true);
+                    } catch (Throwable e) {
+                        try {
+                            o.put("ok", false);
+                            o.put("erreur", Coffre.raison(e));
+                        } catch (Exception ignored) { }
+                    }
+                    versPage("envoi", o);
+                }
+            }).start();
         }
     }
 }

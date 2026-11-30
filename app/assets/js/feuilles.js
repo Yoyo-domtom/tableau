@@ -149,7 +149,8 @@ function ouvrirEditeur(opts) {
     b += `<div class="row2"><div class="field"><label for="e-date">Échéance</label><input type="date" id="e-date" value="${esc(v.date)}"></div>
       <div class="field"><label for="e-rappel">Rappel</label><select id="e-rappel">${RAPPELS_JOUR.map(([k, l]) => `<option value="${k}"${String(v.rappel == null ? "" : v.rappel) === k ? " selected" : ""}>${l}</option>`).join("")}</select></div></div>
       <div class="sub-fields" data-si="rappel-opts">${champsRappel("e", ex ? optsRappel(v) : rappelDefaut())}</div>
-      <fieldset class="field"><legend class="lbl">Statut</legend><div class="seg seg3">${[["a-faire", "À faire"], ["en-cours", "En cours"], ["fait", "Fait"]].map(([k, l]) => `<label><input type="radio" name="e-statut" value="${k}" id="e-st-${k}"${(v.statut || "a-faire") === k ? " checked" : ""}><span>${l}</span></label>`).join("")}</div></fieldset>`;
+      <fieldset class="field"><legend class="lbl">Statut</legend><div class="seg seg3">${[["a-faire", "À faire"], ["en-cours", "En cours"], ["fait", "Fait"]].map(([k, l]) => `<label><input type="radio" name="e-statut" value="${k}" id="e-st-${k}"${(v.statut || "a-faire") === k ? " checked" : ""}><span>${l}</span></label>`).join("")}</div></fieldset>
+      <div class="field"><label for="e-lie">Pour (cours ou contrôle)</label><select id="e-lie">${optionsLien(str(v.lie), str(v.lieDate))}</select></div>`;
   }
   if (type === "dossier") {
     const racine = parent === "root";
@@ -235,6 +236,11 @@ function enregistrerEditeur() {
     D.config.dernierAgenda = parent;
   } else if (type === "tache") {
     Object.assign(rec, {date: val("e-date"), statut: radio("e-statut") || "a-faire", rappel: cleanRappel(val("e-rappel")), heure: "", fin: "", repete: null}, lireOptsRappel());
+    if ($("#e-lie")) {
+      const pour = val("e-lie"), i = pour.indexOf("@");
+      rec.lie = i > 0 && S.N.has(pour.slice(0, i)) ? pour.slice(0, i) : "";
+      rec.lieDate = rec.lie && DATE_RE.test(pour.slice(i + 1)) ? pour.slice(i + 1) : "";
+    }
   } else if (type === "dossier") {
     Object.assign(rec, {info: val("e-info").trim(), couleur: radio("e-couleur")});
     if (parent === "root" && !rec.couleur) rec.couleur = "gris";
@@ -368,17 +374,19 @@ function feuillePartage(d) {
 }
 
 /* ---------- réponse de Claude : aperçu avant d'appliquer ---------- */
-function feuilleApercu(p) {
+function feuilleApercu(p, o = {}) {
   ST.apercu = p;
+  ST.envoi = o.envoi || null;
   if (p.kind === "full") {
     const n = p.obj.nodes.length;
     ouvrirFeuille(`${tete("Restaurer le tableau")}<div class="sheet-body"><p>Ce texte est une copie complète du tableau (${plural(n, "élément")}). Il remplace tout le contenu actuel. Les photos et PDF déjà présents restent dans le téléphone.</p></div><div class="sheet-actions"><button class="btn danger" type="button" data-act="appliquer-code">Tout remplacer</button><button class="btn" type="button" data-act="fermer">Annuler</button></div>`, "apercu");
     return;
   }
   const l = apercuChangements(p.obj);
-  const LAB = {ajout: "Ajout", modif: "Modif", corbeille: "Corbeille", fichier: "Fichier", semaines: "Rythme", demandes: "Demandes"};
-  ouvrirFeuille(`${tete("Changements de Claude")}<div class="sheet-body">${l.length ? `<ul class="apercu">${l.map(x => `<li><b class="k-${x.k}">${LAB[x.k] || x.k}</b><span>${esc(x.t)}</span></li>`).join("")}</ul>` : `<p class="muted">Ce code ne change rien au tableau.</p>`}
-    <p class="hint">Tu pourras annuler juste après.</p></div><div class="sheet-actions"><button class="btn primary" type="button" data-act="appliquer-code"${l.length ? "" : " disabled"}>Appliquer</button><button class="btn" type="button" data-act="fermer">Annuler</button></div>`, "apercu");
+  const LAB = {ajout: "Ajout", modif: "Modif", corbeille: "Corbeille", fichier: "Fichier", semaines: "Rythme", demandes: "Demandes", "réglages": "Réglages"};
+  const envoi = ST.envoi;
+  ouvrirFeuille(`${tete(envoi ? "Envoi privé de Claude" : "Changements de Claude")}<div class="sheet-body">${envoi ? `<p class="muted" style="margin:0">Arrivé chiffré pour ton téléphone : personne d’autre n’a pu le lire.</p>` : ""}${l.length ? `<ul class="apercu">${l.map(x => `<li><b class="k-${x.k}">${LAB[x.k] || x.k}</b><span>${esc(x.t)}</span></li>`).join("")}</ul>` : `<p class="muted">Ce code ne change rien au tableau.</p>`}
+    <p class="hint">Tu pourras annuler juste après.</p>${envoi ? `<div><button class="link danger" type="button" data-act="envoi-refuser" data-id="${esc(envoi)}">Refuser cet envoi</button></div>` : ""}</div><div class="sheet-actions"><button class="btn primary" type="button" data-act="appliquer-code"${l.length ? "" : " disabled"}>Appliquer</button><button class="btn" type="button" data-act="fermer">${envoi ? "Plus tard" : "Annuler"}</button></div>`, "apercu");
 }
 
 /* ---------- visionneuse ---------- */

@@ -70,11 +70,21 @@ def compiler(source, cle, mdp_fichier, travail):
         os.makedirs(d)
     man, res, assets = (os.path.join(src, x) for x in ("AndroidManifest.xml", "res", "assets"))
     lancer([t["aapt"], "package", "-f", "-m", "-J", gen, "-M", man, "-S", res, "-I", t["jar"]])
+    # app/stubs : signatures d'API plus récentes qu'android.jar 23 (empreinte, Android 11). Seulement pour compiler, jamais dans l'APK.
+    cp, stubs = t["jar"], os.path.join(src, "stubs")
+    if os.path.isdir(stubs):
+        sobj, sjar = os.path.join(travail, "stubs-obj"), os.path.join(travail, "stubs.jar")
+        os.makedirs(sobj)
+        sjavas = [os.path.join(r, f) for r, _, fs in os.walk(stubs) for f in fs if f.endswith(".java")]
+        lancer(["javac", "-source", "8", "-target", "8", "-Xlint:-options", "-encoding", "UTF-8", "-bootclasspath", t["jar"], "-classpath", t["jar"], "-d", sobj] + sjavas)
+        lancer(["jar", "cf", sjar, "-C", sobj, "."])
+        cp = t["jar"] + os.pathsep + sjar
     javas = [os.path.join(r, f) for base in (os.path.join(src, "src"), gen) for r, _, fs in os.walk(base) for f in fs if f.endswith(".java")]
-    lancer(["javac", "-source", "8", "-target", "8", "-Xlint:-options", "-encoding", "UTF-8", "-bootclasspath", t["jar"], "-classpath", t["jar"], "-d", obj] + javas)
+    lancer(["javac", "-source", "8", "-target", "8", "-Xlint:-options", "-encoding", "UTF-8", "-bootclasspath", t["jar"], "-classpath", cp, "-d", obj] + javas)
     classes = [os.path.join(r, f) for r, _, fs in os.walk(obj) for f in fs if f.endswith(".class")]
     if t["d8"] and os.path.exists(t["d8"]):
-        lancer([t["d8"], "--release", "--min-api", "21", "--lib", t["jar"], "--output", dex] + classes)
+        extra = ["--classpath", cp.split(os.pathsep)[1]] if os.pathsep in cp else []
+        lancer([t["d8"], "--release", "--min-api", "21", "--lib", t["jar"]] + extra + ["--output", dex] + classes)
     else:
         lancer([t["dx"], "--dex", "--output=" + os.path.join(dex, "classes.dex"), obj])
     brut, aligne, signe = (os.path.join(travail, x) for x in ("brut.apk", "aligne.apk", "signe.apk"))
@@ -116,6 +126,12 @@ def site(apk, sortie, source):
     for f in ("archivo-latin-wdth-normal.woff2", "source-sans-3-latin-wght-normal.woff2"):
         shutil.copy(os.path.join(APP, "assets", "fonts", f), os.path.join(sortie, f))
     open(os.path.join(sortie, ".nojekyll"), "w").close()
+    # Le site n'a rien à faire dans les moteurs de recherche.
+    open(os.path.join(sortie, "robots.txt"), "w").write("User-agent: *\nDisallow: /\n")
+    # Envois privés de Claude : chiffrés pour la clé du téléphone (outils/envoyer.py), illisibles pour tout le monde d'autre.
+    envois = os.path.join(RACINE, "envois")
+    if os.path.isdir(envois):
+        shutil.copytree(envois, os.path.join(sortie, "envois"))
     return info
 
 

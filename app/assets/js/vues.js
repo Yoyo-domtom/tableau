@@ -8,17 +8,19 @@ try {
   localStorage.setItem("tableau.derniereVisite", String(Date.now()));
 } catch (e) { /* stockage indisponible : on garde la valeur par défaut */ }
 
-const LABEL_ROUTE = {accueil: "Accueil", planning: "Planning", fichiers: "Fichiers", claude: "Claude", reglages: "Paramètres", corbeille: "Corbeille", aide: "Aide"};
+const LABEL_ROUTE = {accueil: "Accueil", planning: "Planning", taches: "À faire", fichiers: "Fichiers", claude: "Claude", reglages: "Paramètres", corbeille: "Corbeille", aide: "Aide"};
 function labelRoute(r) {
   if (r.startsWith("n:")) { const n = S.N.get(r.slice(2).split("@")[0]); return n ? (n.titre || "Sans titre") : "Retour"; }
   return LABEL_ROUTE[r] || "Retour";
 }
 
 /* ---------- morceaux communs ---------- */
-const VERSION_NOUVEAUTES = "2.4";
+const VERSION_NOUVEAUTES = "2.5";
 const NOUVEAUTES = [
-  "Planning : garde le doigt appuyé sur une heure, puis glisse vers le bas jusqu’à l’heure de fin. L’événement est créé avec la bonne durée, il ne reste qu’à lui donner un nom.",
-  "Glisse sur la barre du bas (Accueil, Planning, Fichiers, Claude) pour changer d’onglet, même depuis le planning, où glisser sur la grille change de jour ou de semaine."
+  "Nouvel onglet À faire : tes tâches jour par jour, à cocher d’un doigt. Une tâche peut être pour un cours ou un contrôle, par exemple « Réviser · Thermique » samedi pour le contrôle de lundi.",
+  "Sur un contrôle, « Préparer » te propose les jours où réviser et les ajoute à ta liste. Sur un cours, « Ajouter une tâche » la relie à ce cours.",
+  "Paramètres › Sécurité : un code d’accès (ou ton empreinte) pour ouvrir l’appli. Le contenu est caché dans les applis récentes.",
+  "Envois privés : crée ta clé dans Paramètres › Sécurité et envoie-la à Claude. Ses changements arriveront tout seuls, chiffrés pour ton téléphone : personne d’autre ne peut les lire."
 ];
 function carteNouveautes() {
   return `<div class="block"><div class="notice chaud"><p class="notice-title">Nouveau dans le Tableau</p><ul class="nouv">${NOUVEAUTES.map(x => `<li>${esc(x)}</li>`).join("")}</ul><div class="btn-row"><button class="btn sm primary" type="button" data-act="nouveautes-ok">C’est noté</button><button class="btn sm" type="button" data-act="nouveautes-voir">Voir le mode d’emploi</button></div></div></div>`;
@@ -79,6 +81,8 @@ function metaOf(n) {
     if (!parts.length) parts.push("Vide");
   } else if (n.type === "tache") {
     parts.push(n.date ? "Pour " + esc(relDay(n.date)) : "Sans échéance");
+    const l = lienDe(n);
+    if (l) parts.push(esc(libelleLien(l)));
   } else if (n.type === "evenement") {
     const d = prochaineDate(n);
     parts.push(d ? esc(cap(relDay(d))) + (n.heure ? " · " + esc(fmtHeure(n.heure)) : "") : (n.repete ? "Répétition terminée" : "Date à fixer"));
@@ -160,6 +164,7 @@ function corpsAccueil() {
   let h = "";
   if (S.erreurChargement) h += `<div class="block"><div class="notice"><p class="notice-title">Ton tableau n’a pas pu être relu</p><p class="muted">La structure de départ est affichée. Restaure ta dernière sauvegarde depuis Paramètres, ou recolle le dernier message envoyé à Claude dans l’onglet Claude.</p></div></div>`;
   h += carteMaj();
+  h += carteEnvois();
   if (str(D.config.nouveautesVues) !== VERSION_NOUVEAUTES) h += carteNouveautes();
   h += zonePlanning();
   h += blocPropositions();
@@ -194,7 +199,7 @@ function zonePlanning() {
   }
   const autres = [...allday, ...timed.filter(o => o !== next && o.e > mn - 60)];
   if (autres.length) h += `<div class="tl">${autres.map(ligneJour).join("")}</div>`;
-  if (taches.length) h += `<div class="taches-jour"><p class="eyebrow">À faire</p><div class="list">${taches.map(n => rowHTML(n, {path: true})).join("")}</div></div>`;
+  if (taches.length) h += `<div class="taches-jour"><div class="block-head"><p class="eyebrow">À faire</p><button class="link" type="button" data-tab-go="taches">Toute la liste</button></div><div class="list">${taches.map(n => ligneTache(n, {date: n.date < today()})).join("")}</div></div>`;
   h += bandeJours();
   return h + `</div><button class="zone-cta" type="button" data-tab-go="planning">${ICON.agenda}<span>Ouvrir le planning</span>${ICON.chev}</button></section>`;
 }
@@ -300,6 +305,8 @@ function vueElement(n, date) {
     facts.push(["Échéance", n.date ? esc(jourLong(n.date)) : "Aucune"]);
     facts.push(["Statut", esc(STATUT_LABEL[n.statut] || "À faire")]);
     if (n.date) facts.push(["Rappel", esc(n.rappel == null ? "Aucun" : (n.rappel === 1440 ? "La veille à 8 h" : "Le jour même à 8 h") + " · " + resumeOptsRappel(optsRappel(n)).toLowerCase())]);
+    const l = lienDe(n);
+    if (l) facts.push(["Pour", `<button class="link" type="button" data-occ="${esc(l.n.id + "@" + (l.date || ""))}">${esc(libelleLien(l))}</button>`]);
   }
   if (n.type === "evenement") {
     facts.push([n.repete && date ? "Ce jour-là" : "Date", occDate ? esc(jourLong(occDate)) + (n.dateFin && !n.heure ? " → " + esc(F_DM.format(pd(n.dateFin))) : "") : "À fixer"]);
@@ -312,7 +319,8 @@ function vueElement(n, date) {
   let h = barreRetour(n, date) + `<article><header class="page-head">${crumbsHTML(n)}<p class="eyebrow kind">${TYPE_LABEL[n.type]}</p><h1 class="h1 h1-item${done ? " struck" : ""}">${esc(n.titre || "Sans titre")}</h1><div class="badges">${pill(n)}${n.epingle ? '<span class="pill cu">' + ICON.epingle + "Épinglé</span>" : ""}${tagClaude(n)}</div></header>`;
   if (facts.length) h += `<dl class="facts">${facts.map(f => `<div><dt>${f[0]}</dt><dd>${f[1]}</dd></div>`).join("")}</dl>`;
   h += n.texte ? `<div class="prose">${md(n.texte, n.id)}</div>` : `<p class="muted">Rien d’écrit pour l’instant.</p>`;
-  h += `<div class="actions">${n.type === "tache" ? `<button class="btn primary" type="button" data-act="toggle" data-id="${esc(n.id)}">${done ? "Remettre à faire" : "Marquer comme fait"}</button>` : ""}<button class="btn" type="button" data-act="modifier" data-id="${esc(n.id)}"${date ? ` data-date="${date}"` : ""}>Modifier</button>${estCours(n) ? `<button class="btn" type="button" data-act="prop-revision" data-id="${esc(n.id)}">${ICON.evenement}<span>Caler une révision</span></button>` : ""}${estExamen(n) && (n.type === "tache" ? n.date : prochaineDate(n)) > today() ? `<button class="btn" type="button" data-act="prop-examen" data-id="${esc(n.id)}">${ICON.evenement}<span>Préparer cet examen</span></button>` : ""}<button class="btn" type="button" data-act="epingler" data-id="${esc(n.id)}">${ICON.epingle}<span>${n.epingle ? "Désépingler" : "Épingler"}</span></button><button class="btn" type="button" data-act="demander" data-id="${esc(n.id)}">${ICON.claude}<span>Demander à Claude</span></button>${n.repete && date ? `<button class="btn danger" type="button" data-act="sauf-jour" data-id="${esc(n.id)}" data-date="${date}">Supprimer ce jour-là</button>` : ""}</div>`;
+  h += blocTachesLiees(n, date);
+  h += `<div class="actions">${n.type === "tache" ? `<button class="btn primary" type="button" data-act="toggle" data-id="${esc(n.id)}">${done ? "Remettre à faire" : "Marquer comme fait"}</button>` : ""}<button class="btn" type="button" data-act="modifier" data-id="${esc(n.id)}"${date ? ` data-date="${date}"` : ""}>Modifier</button>${estCours(n) ? `<button class="btn" type="button" data-act="prop-revision" data-id="${esc(n.id)}">${ICON.evenement}<span>Caler une révision</span></button>` : ""}${estExamen(n) && (n.type === "tache" ? n.date : prochaineDate(n)) > today() ? `<button class="btn primary" type="button" data-act="preparer" data-id="${esc(n.id)}">${ICON.tache}<span>Préparer ce contrôle</span></button>` : ""}<button class="btn" type="button" data-act="epingler" data-id="${esc(n.id)}">${ICON.epingle}<span>${n.epingle ? "Désépingler" : "Épingler"}</span></button><button class="btn" type="button" data-act="demander" data-id="${esc(n.id)}">${ICON.claude}<span>Demander à Claude</span></button>${n.repete && date ? `<button class="btn danger" type="button" data-act="sauf-jour" data-id="${esc(n.id)}" data-date="${date}">Supprimer ce jour-là</button>` : ""}</div>`;
   h += `<div class="block">${blocFichiers(n.id, "Photos et fichiers")}</div>`;
   if (n.maj && fmtStamp(n.maj)) h += `<p class="stamp">Modifié ${esc(fmtStamp(n.maj))}${n.majPar === "claude" ? " par Claude" : ""}</p>`;
   return h + `</article>`;
@@ -376,7 +384,7 @@ function vueClaude() {
     <div class="btn-row"><button class="btn primary" type="button" data-act="envoyer-claude">${ICON.envoyer}<span>Envoyer à Claude</span></button><button class="btn" type="button" data-act="copier-export">${ICON.copier}<span>Copier le texte</span></button></div>
     <p class="hint">Choisis l’appli Claude dans la liste, puis ouvre la conversation de ton Tableau avant d’envoyer.${joints.length ? " Le texte est aussi copié : colle-le si Claude ne l’a pas repris avec les fichiers." : ""}</p></div></section>`;
   h += `<section class="block"><h2 class="eyebrow"><span class="step-n">3</span>Réponse de Claude</h2><form class="card" id="imp-form" novalidate>
-    <p class="muted">Dans Claude, appuie longuement sur sa réponse, puis Partager → Tableau. Ou copie le code et colle-le ici.</p>
+    <p class="muted">Dans Claude, appuie longuement sur sa réponse, puis Partager → Tableau. Ou copie le code et colle-le ici.${A && typeof A.cleEtat === "function" ? (etatCle().existe ? " Ses envois privés arrivent aussi tout seuls sur l’accueil." : " Avec ta clé (Paramètres › Sécurité), ses réponses arrivent toutes seules, chiffrées.") : ""}</p>
     <div class="field"><label for="imp-texte">Code de Claude</label><textarea id="imp-texte" class="code" rows="4" spellcheck="false" autocomplete="off" placeholder="{&quot;format&quot;:&quot;tableau-changes&quot;, …}">${esc(ST.draftImp)}</textarea></div>
     <p class="err" id="imp-err"${ST.impErr ? "" : " hidden"}>${esc(ST.impErr)}</p>
     <div class="btn-row"><button class="btn" type="button" data-act="coller-code">Coller</button><button class="btn primary" type="button" data-act="verifier-code">Voir les changements</button></div></form></section>`;
@@ -409,6 +417,7 @@ function vueReglages() {
   const derniere = str(D.config.derniereSauvegarde);
   return barreRetour(null) + `<header class="page-head"><h1 class="h1">Paramètres</h1></header>
   <section class="block"><h2 class="eyebrow">Toi</h2><div class="card"><div class="field"><label for="r-prenom">Prénom affiché sur l’accueil</label><input type="text" id="r-prenom" value="${esc(str(D.config.prenom))}" maxlength="40" autocomplete="off"></div></div></section>
+  <section class="block"><h2 class="eyebrow">Sécurité</h2>${sectionSecurite()}</section>
   <section class="block"><h2 class="eyebrow">Mises à jour</h2>${sectionMaj()}</section>
   <section class="block"><h2 class="eyebrow">Prise en main</h2><div class="card">
     <fieldset class="field"><legend class="lbl">Je tiens mon téléphone</legend><div class="seg seg2">${[["gauche", "Main gauche"], ["droite", "Main droite"]].map(([v, l]) => `<label><input type="radio" name="r-main" value="${v}"${(D.config.main === "droite" ? "droite" : "gauche") === v ? " checked" : ""}><span>${l}</span></label>`).join("")}</div></fieldset>
@@ -476,7 +485,7 @@ function vueAide() {
   <h3>Ranger</h3><p>Le tableau est fait de sections. Dans chaque section il y a des dossiers, et dans les dossiers des notes, des tâches, des événements, des photos et des PDF.</p>
   <h3>Ajouter</h3><p>Le bouton + ajoute ce que tu veux là où tu te trouves : un événement, une tâche, une note, une photo prise sur le moment, une image de ta galerie ou un PDF. Le bouton pour valider est en bas de la fenêtre. Paramètres › Prise en main place les boutons côté main gauche ou droite.</p>
   <h3>Gestes</h3><ul>
-  <li>Glisse vers la gauche ou la droite pour passer d’un onglet à l’autre. Sur la barre du bas, ça marche partout, même dans le planning ou dans un dossier.</li>
+  <li>Glisse vers la gauche ou la droite pour passer d’un onglet à l’autre (Accueil, Planning, À faire, Fichiers, Claude). Sur la barre du bas, ça marche partout, même dans le planning ou dans un dossier.</li>
   <li>Dans un dossier ou un élément, glisse vers la droite pour revenir en arrière.</li>
   <li>Dans le planning, glisser sur la grille change de jour, de semaine ou de mois.</li>
   <li>Toucher encore l’onglet où tu es remonte en haut de la page.</li></ul>
@@ -486,6 +495,14 @@ function vueAide() {
   <li>Les pastilles d’agenda (École, Sport…) filtrent le planning. Touche encore la même pour tout revoir.</li>
   <li>Un événement peut se répéter (chaque semaine, du lundi au vendredi…) et n’apparaître que les semaines d’école ou d’entreprise.</li>
   <li>La pastille de la semaine dit si tu es à l’école ou en entreprise. Le rythme complet se remplit dans Paramètres.</li></ul>
+  <h3>À faire</h3><ul>
+  <li>L’onglet À faire range tes tâches par jour : en retard, aujourd’hui, demain, les jours suivants, plus tard et sans date. Touche le rond pour cocher, « Faites » en bas pour revoir ce qui est coché.</li>
+  <li>Une tâche peut être pour un cours ou un contrôle : elle s’affiche sur sa page, et la liste dit pour quoi elle est.</li>
+  <li>Sur un contrôle (son titre contient contrôle, partiel, DS, oral, rendu…), « Préparer » propose les jours où réviser : le samedi d’avant pour un contrôle en début de semaine, sinon deux jours avant. Chaque jour choisi devient une tâche, avec un rappel discret à 8 h.</li></ul>
+  <h3>Code d’accès et envois privés</h3><ul>
+  <li>Paramètres › Sécurité : un code de 4 à 8 chiffres, ou ton empreinte, est demandé pour ouvrir l’appli. Tu choisis quand il est redemandé. Code oublié : le verrouillage de ton téléphone permet d’en choisir un nouveau.</li>
+  <li>« Créer ma clé » fabrique une clé que seul ton téléphone peut utiliser. Envoie-la à Claude : il chiffre ses changements pour elle et les publie sur le site de l’appli. Personne d’autre ne peut les lire.</li>
+  <li>À l’ouverture, l’appli regarde s’il y a un envoi. Tu vois les changements avant de les appliquer, et tu peux annuler juste après ou refuser l’envoi.</li></ul>
   <h3>Mises à jour</h3><ul>
   <li>Quand une nouvelle version sort, une carte apparaît en haut de l’accueil : « Mettre à jour » télécharge la version, Android te demande de confirmer, et tes données restent en place.</li>
   <li>La première fois, Android demande d’autoriser le Tableau à installer des mises à jour : active « Autoriser cette source », puis reviens.</li>
@@ -507,7 +524,7 @@ function vueAide() {
   <li>Appuie sur Envoyer à Claude et choisis l’appli Claude : il reçoit le tableau et les fichiers.</li>
   <li>Il te répond avec un code. Dans Claude, appuie longuement sur sa réponse → Partager → Tableau, ou copie-la et colle-la dans l’onglet Claude. Tu vois les changements avant de les appliquer, et tu peux annuler juste après.</li>
   <li>Ce qu’il vient de changer porte l’étiquette <span class="tag-claude">Claude</span>.</li></ul>
-  <h3>Tes données</h3><p>Tout est enregistré dans ce téléphone, sans internet. Fais une sauvegarde de temps en temps (Paramètres) : elle contient aussi les photos et les PDF. Une nouvelle version de l’appli s’installe par-dessus en gardant tout.</p></div>`;
+  <h3>Tes données</h3><p>Tout est enregistré dans ce téléphone, sans internet (les envois privés de Claude arrivent chiffrés). Fais une sauvegarde de temps en temps (Paramètres) : elle contient aussi les photos et les PDF. Une nouvelle version de l’appli s’installe par-dessus en gardant tout.</p></div>`;
 }
 function ecranErreur(e) {
   return `<div class="block"><div class="notice"><p class="notice-title">Cet écran n’a pas pu s’afficher</p><p class="muted">${esc(e && e.message || "Erreur inconnue")}</p><div class="btn-row"><button class="btn sm" type="button" data-tab-go="accueil">Retour à l’accueil</button><button class="btn sm" type="button" data-tab-go="claude">Prévenir Claude</button></div></div></div>`;

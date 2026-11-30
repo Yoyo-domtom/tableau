@@ -7,6 +7,7 @@ const view = $("#view");
 function routeHTML() {
   const r = ST.route;
   if (r === "planning") return vuePlanning();
+  if (r === "taches") return vueTaches();
   if (r === "fichiers") return vueFichiers();
   if (r === "claude") return vueClaude();
   if (r === "reglages") return vueReglages();
@@ -18,7 +19,7 @@ function routeHTML() {
   }
   return vueAccueil();
 }
-const ONGLETS = ["accueil", "planning", "fichiers", "claude"];
+const ONGLETS = ["accueil", "planning", "taches", "fichiers", "claude"];
 const mouvementReduit = () => { try { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return false; } };
 const vibrer = (type = "leger") => { if (A) natif("vibrer", type); };
 /* ---------- mouvement ----------
@@ -54,10 +55,12 @@ function majChrome() {
   const pend = remarquesEnAttente().length, b = $("#claude-badge");
   b.hidden = !pend;
   b.textContent = pend > 9 ? "9+" : String(pend);
+  const nt = D ? compteAFaire() : 0, bt = $("#taches-badge");
+  if (bt) { bt.hidden = !nt; bt.textContent = nt > 9 ? "9+" : String(nt); }
   const pastille = $(".tab-pill");
   if (pastille) pastille.style.transform = `translateX(${Math.max(0, ONGLETS.indexOf(tab)) * 100}%)`;
   const fab = $("#fab");
-  fab.hidden = ["accueil", "planning", "claude", "reglages", "corbeille", "aide"].includes(ST.route);
+  fab.hidden = ["accueil", "planning", "taches", "claude", "reglages", "corbeille", "aide"].includes(ST.route);
   majDock();
 }
 /* ---------- barre du pouce (au-dessus des onglets) : recherche et + sur l'accueil, affichage du planning ---------- */
@@ -70,11 +73,12 @@ function dockPlanning() {
 function majDock() {
   const d = $("#dock");
   if (!d) return;
-  const r = ST.route === "accueil" || ST.route === "planning" ? ST.route : "";
+  const r = ["accueil", "planning", "taches"].includes(ST.route) ? ST.route : "";
   document.documentElement.classList.toggle("avec-dock", !!r);
   if (!r) { d.hidden = true; d.dataset.r = ""; return; }
-  if (d.dataset.r !== r) { d.dataset.r = r; d.innerHTML = r === "accueil" ? dockAccueil() : dockPlanning(); }
+  if (d.dataset.r !== r) { d.dataset.r = r; d.innerHTML = r === "accueil" ? dockAccueil() : r === "taches" ? dockTaches() : dockPlanning(); }
   d.hidden = false;
+  if (r === "taches") $$('#dock [data-act="t-filtre"]').forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === TF.filtre)));
   if (r === "planning") {
     $$('#dock [data-act="pl-vue"]').forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === PL.vue)));
     const t = today(), j = PL.jour;
@@ -139,6 +143,7 @@ function allerOnglet(t, retouche) {
   });
 }
 function retour() {
+  if (VR.actif) return false;
   if (!$("#sheet").hidden && !$("#sheet").classList.contains("ferme")) { fermerFeuille(); return true; }
   if (!$("#viewer").hidden && !$("#viewer").classList.contains("ferme")) { fermerVisionneuse(); return true; }
   if (ST.pile.length) {
@@ -365,7 +370,7 @@ function verifierCode() {
 function appliquerCode() {
   const p = ST.apercu;
   if (!p) return;
-  const avant = JSON.stringify(D);
+  const avant = JSON.stringify(D), envoi = ST.envoi;
   let resume;
   try { resume = p.kind === "full" ? restaurerComplet(p.obj) : appliquerChangements(p.obj); } catch (err) {
     D = JSON.parse(avant);
@@ -373,7 +378,9 @@ function appliquerCode() {
     montrerErrImp(err.message);
     return;
   }
-  ST.draftImp = ""; ST.impErr = ""; ST.apercu = null;
+  ST.draftImp = ""; ST.impErr = ""; ST.apercu = null; ST.envoi = null;
+  // Envoi privé : noté comme appliqué (« Annuler » remet tout, y compris cette note : l'envoi sera reproposé).
+  if (envoi) { const c = reglagesEnvois(); c.vus = Object.assign({}, c.vus, {[envoi]: "applique"}); D.config.envois = c; ENV.recus = ENV.recus.filter(x => x.id !== envoi); }
   fermerFeuille();
   natif("attendreClaude", "0");
   sauver({text: resume, action: {label: "Annuler", fn: () => { D = JSON.parse(avant); sauver("Mise à jour annulée"); }}});
@@ -512,10 +519,17 @@ function recevoirFichiers(d) {
 /* ---------- évènements envoyés par Android ---------- */
 window.Native = {
   recevoir(type, json) {
+    if (VR.actif && !String(type).startsWith("verrou")) { VR.file.push([type, json]); return; }
     let d = {};
     try { d = JSON.parse(json || "{}") || {}; } catch (e) { d = {}; }
     try {
-      if (type === "fichiers") recevoirFichiers(d);
+      if (type === "verrou") montrerVerrou(d);
+      else if (type === "verrou-bio") recevoirBio(d);
+      else if (type === "verrou-secours") recevoirSecours(d);
+      else if (type === "cle") recevoirCle(d);
+      else if (type === "envois") recevoirEnvois(d);
+      else if (type === "envoi") recevoirEnvoi(d);
+      else if (type === "fichiers") recevoirFichiers(d);
       else if (type === "partage") recevoirPartage(d);
       else if (type === "sauvegarde") {
         if (d.ok) { D.config.derniereSauvegarde = maintenantIso(); sauver("Sauvegarde enregistrée" + (d.fichiers ? " avec " + plural(d.fichiers, "fichier") : "")); }
@@ -615,6 +629,29 @@ document.addEventListener("click", e => {
       break;
     }
     case "pl-auj": plAujourdhui(); break;
+    case "tache-nouvelle": feuilleTache(t.dataset.date != null ? {date: t.dataset.date} : {}); break;
+    case "tache-pour": feuilleTache({lie: id, lieDate: t.dataset.date || ""}); break;
+    case "t-date": choisirDateTache(t.dataset.v); if (ST.edit) ST.edit.dateTouchee = true; break;
+    case "t-filtre": filtrerTaches(t.dataset.v); break;
+    case "preparer": feuillePreparer(id); break;
+    case "prop-plan": feuillePlanExamen(id); break;
+    case "cl": if (t.dataset.p === "vr") toucheVerrou(t.dataset.v); else toucheCode(t.dataset.v); break;
+    case "cl-eff":
+      if (t.dataset.p === "vr") { VR.saisie = VR.saisie.slice(0, -1); majPoints(); }
+      else { CD.saisie = CD.saisie.slice(0, -1); majFeuilleCode(); }
+      break;
+    case "cl-ok": validerFeuilleCode(); break;
+    case "cl-bio": natif("verrouBio"); break;
+    case "vr-secours": natif("verrouSecours"); break;
+    case "code-activer": feuilleCode("activer"); break;
+    case "code-changer": feuilleCode("changer"); break;
+    case "code-desactiver": feuilleCode("desactiver"); break;
+    case "cle-creer": creerCle(); break;
+    case "cle-changer": armOr(t, creerCle); break;
+    case "cle-envoyer": envoyerCle(); break;
+    case "envois-verifier": verifierEnvois(true); break;
+    case "envoi-voir": voirEnvoi(id); break;
+    case "envoi-refuser": armOr(t, () => refuserEnvoi(id)); break;
     case "pl-prec": plDeplacer(-1); break;
     case "pl-suiv": plDeplacer(1); break;
     case "pl-vue": plVue(t.dataset.v); break;
@@ -622,7 +659,7 @@ document.addEventListener("click", e => {
     case "aller-jour": PL.jour = t.dataset.date; PL.vue = "jour"; PL.defiler = true; allerOnglet("planning"); break;
     case "trajet": feuilleTrajet(t.dataset.date); break;
     case "prop-revision": feuilleRevision(id); break;
-    case "prop-examen": feuillePlanExamen(id); break;
+    case "prop-examen": feuillePreparer(id); break;
     case "prop-autre": autreMoment(id); break;
     case "prop-jamais": marquerProposition(id, "non"); fermerFeuille(); sauver("D’accord, plus de proposition pour celui-ci"); break;
     case "prop-ignorer": {
@@ -712,7 +749,13 @@ document.addEventListener("change", e => {
     const reprise = {titre: val("e-titre"), texte: val("e-texte")};
     if ($("#e-date")) reprise.date = val("e-date");
     ouvrirEditeur({id: ST.edit.id, type: el.value, reprise, occDate: ST.edit.occDate});
-  } else if (id === "r-prenom") { D.config.prenom = el.value.trim(); sauver("Prénom enregistré"); }
+  } else if (id === "r-prenom") { D.config.prenom = el.value.trim(); natif("verrouReglages", JSON.stringify({prenom: D.config.prenom})); sauver("Prénom enregistré"); }
+  else if (id === "r-bio") { natif("verrouReglages", JSON.stringify({bio: el.checked})); toast(el.checked ? "Empreinte ou visage à l’ouverture" : "Seulement le code à l’ouverture"); }
+  else if (id === "r-delai") { natif("verrouReglages", JSON.stringify({delai: Number(el.value) || 0})); toast("Enregistré"); }
+  else if (id === "r-envois-auto") { const c = reglagesEnvois(); c.auto = el.checked; enregistrerEnvois(c); toast(el.checked ? "L’appli regardera s’il y a un envoi" : "Plus de vérification des envois"); }
+  else if (id === "t-pour") majLienTache();
+  else if (id === "t-date") { choisirDateTache(el.value); if (ST.edit) ST.edit.dateTouchee = true; }
+  else if (id === "t-dossier") { if (ST.edit) ST.edit.dossierTouche = true; }
   else if (id === "r-debut") { D.config.debutJour = Number(el.value) || 7; sauver("Enregistré"); }
   else if (id === "r-weekend") { D.config.weekend = el.value; sauver("Enregistré"); }
   else if (id === "r-rappels") { D.config.rappels = el.checked; sauver(el.checked ? "Rappels activés" : "Rappels désactivés"); }
@@ -748,6 +791,8 @@ document.addEventListener("submit", e => {
   else if (id === "f-rythme") remplirRythme();
   else if (id === "f-revision") enregistrerRevision();
   else if (id === "f-plan") enregistrerPlan();
+  else if (id === "f-tache") enregistrerTache();
+  else if (id === "f-preparer") enregistrerPreparer();
 });
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") { if (!$("#sheet").hidden) fermerFeuille(); else if (!$("#viewer").hidden) fermerVisionneuse(); }
@@ -763,6 +808,7 @@ document.addEventListener("focusout", e => { if (champDock(e.target)) setTimeout
    Sur la barre des onglets, glisser change toujours d'onglet (même dans le planning, où glisser sur la grille change de période). */
 let geste = null, gesteImage = 0;
 function modeGeste(cible) {
+  if (VR.actif) return null;
   if (!$("#sheet").hidden || !$("#viewer").hidden) return null;
   if (cible.closest(".tabbar")) return "barre";
   if (cible.closest(".fstrip,.chips.scroll,input,textarea,select,.dock,.astuce,.wk7")) return null;
@@ -892,16 +938,24 @@ document.addEventListener("click", e => {
   r.dispatchEvent(new Event("change", {bubbles: true}));
 }, true);
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "visible") return;
-  if (ST.route === "accueil" || ST.route === "planning") render();
+  if (document.visibilityState !== "visible" || VR.actif || !D) return;
+  if (ST.route === "accueil" || ST.route === "planning" || ST.route === "taches") render();
   reprendreMaj();
   verifierMajAuto();
+  verifierEnvoisAuto();
 });
 
 /* ---------- démarrage ---------- */
 function init() {
   $$("[data-icon]").forEach(el => { el.innerHTML = ICON[el.dataset.icon] || ""; });
   $("#fab").innerHTML = ICON.plus;
+  // Code d'accès : rien n'est lu avant le bon code (ou l'empreinte) ; Android refuse d'ailleurs de donner le tableau.
+  const ev = verrouPossible() ? etatVerrou() : {};
+  if (ev.verrouille) { natif("pret"); montrerVerrou(ev); return; }
+  demarrer();
+}
+function demarrer() {
+  VR.demarre = true;
   charger();
   appliquerMain();
   let pack = null;
@@ -910,6 +964,8 @@ function init() {
   natif("pret");
   programmerRappels();
   setTimeout(verifierMajAuto, 2500);
+  setTimeout(verifierEnvoisAuto, 4000);
+  if (verrouPossible() && etatVerrou().actif) natif("verrouReglages", JSON.stringify({prenom: str(D.config.prenom)}));
   if (pack && pack.ajouts) {
     const avant = pack.avant, ids = pack.ids;
     const msg = pack.ajouts >= 4 ? "Claude a ajouté " + plural(pack.ajouts, "élément") : "Claude a ajouté : " + pack.titres.join(", ");

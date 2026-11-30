@@ -1,4 +1,4 @@
-# Compile, signe et met en ligne l'appli à chaque modification de app/, site/ ou outils/ sur main.
+# Compile, signe et met en ligne l'appli à chaque modification de app/, site/, outils/ ou envois/ sur main.
 # Secrets du dépôt : TABLEAU_CLE (fichier .jks en base64) et TABLEAU_CLE_MDP (son mot de passe).
 # Réglage une fois pour toutes : Settings › Pages › Source : « GitHub Actions ».
 name: Publier l'appli
@@ -6,7 +6,7 @@ name: Publier l'appli
 on:
   push:
     branches: [main]
-    paths: ["app/**", "site/**", "outils/**", ".github/workflows/publier.yml"]
+    paths: ["app/**", "site/**", "outils/**", "envois/**", ".github/workflows/publier.yml"]
   workflow_dispatch:
 
 permissions:

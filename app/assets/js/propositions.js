@@ -231,7 +231,7 @@ function feuillePlanExamen(id, opt = {}) {
     <fieldset class="field"><legend class="lbl">Séances</legend><div class="choix-list coches" id="pe-liste">${listeSeances(plan)}</div></fieldset>
     <fieldset class="field"><legend class="lbl">Durée de chaque séance</legend><div class="seg">${DUREES_EXAM.map(x => `<label><input type="radio" name="pe-duree" value="${x}"${x === duree ? " checked" : ""}><span>${x < 60 ? x + " min" : fmtNombre(x / 60, 1) + " h"}</span></label>`).join("")}</div></fieldset>
     <p class="err" id="sheet-err" hidden></p>
-    <div class="prop-liens"><button class="link muted-link" type="button" data-act="prop-jamais" data-id="${esc(id)}">Ne plus proposer pour cet examen</button></div>`;
+    <div class="prop-liens"><button class="link" type="button" data-act="preparer" data-id="${esc(id)}">Plutôt des tâches dans ma liste À faire</button><button class="link muted-link" type="button" data-act="prop-jamais" data-id="${esc(id)}">Ne plus proposer pour cet examen</button></div>`;
   ouvrirFeuille(formFeuille("f-plan", "Préparer cet examen ?", corps, plan.some(x => x.c) ? "Caler les séances" : "", "Pas maintenant"), "plan");
 }
 function majPlan(duree) {
@@ -271,7 +271,7 @@ function proposerApresAjout(id) {
   if (!d || d < today()) return;
   // La confirmation « ajouté » passe dans la feuille (le message du bas la cacherait).
   if (estCours(n)) setTimeout(() => { cacherToast(); feuilleRevision(id, {ajoute: true}); }, 300);
-  else if (estExamen(n) && d > today()) setTimeout(() => { cacherToast(); feuillePlanExamen(id, {ajoute: true}); }, 300);
+  else if (estExamen(n) && d > today()) setTimeout(() => { cacherToast(); feuillePreparer(id, {ajoute: true}); }, 300);
 }
 /** Ce qui attend une révision : cours répétés sans révision, examens des 30 prochains jours. */
 function propositionsEnAttente() {
@@ -280,7 +280,9 @@ function propositionsEnAttente() {
   const t = today(), res = [];
   const revs = [];
   for (const id of S.vis) { const n = S.N.get(id); if (n.type === "evenement" && estRevision(n)) revs.push(norm(n.titre)); }
-  const couvert = n => !!deja[n.id] || revs.some(r => r.includes(norm(titreCourt(n.titre))));
+  const lies = new Set();
+  for (const id of S.vis) { const n = S.N.get(id); if (n.type === "tache" && n.lie) lies.add(n.lie); }
+  const couvert = n => !!deja[n.id] || lies.has(n.id) || revs.some(r => r.includes(norm(titreCourt(n.titre))));
   for (const id of S.vis) {
     const n = S.N.get(id);
     if ((n.type !== "evenement" && n.type !== "tache") || couvert(n)) continue;

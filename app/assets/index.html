@@ -18,6 +18,7 @@
     <span class="tab-pill" aria-hidden="true"></span>
     <button class="tab" type="button" data-tab="accueil"><span class="tab-ico" data-icon="tableau"></span><span>Accueil</span></button>
     <button class="tab" type="button" data-tab="planning"><span class="tab-ico" data-icon="agenda"></span><span>Planning</span></button>
+    <button class="tab" type="button" data-tab="taches"><span class="tab-ico" data-icon="tache"></span><span>À faire</span><b class="tab-badge" id="taches-badge" hidden></b></button>
     <button class="tab" type="button" data-tab="fichiers"><span class="tab-ico" data-icon="trombone"></span><span>Fichiers</span></button>
     <button class="tab" type="button" data-tab="claude"><span class="tab-ico" data-icon="claude"></span><span>Claude</span><b class="tab-badge" id="claude-badge" hidden></b></button>
   </div>
@@ -25,6 +26,8 @@
 
 <div id="sheet" class="sheet-wrap" hidden><div class="sheet" id="sheet-in" role="dialog" aria-modal="true"></div></div>
 <div id="viewer" class="viewer" role="dialog" aria-modal="true" hidden></div>
+<div id="voile" class="voile" hidden><span data-icon="tableau"></span></div>
+<div id="verrou" class="verrou" role="dialog" aria-modal="true" aria-label="Code d’accès" hidden></div>
 <div id="toast" class="toast" hidden><div class="toast-in" role="status" aria-live="polite"><span id="toast-msg"></span><button type="button" id="toast-act" class="toast-act" hidden></button></div></div>
 
 <script src="seed.js"></script>
@@ -36,6 +39,8 @@
 <script src="js/vues.js"></script>
 <script src="js/planning.js"></script>
 <script src="js/feuilles.js"></script>
+<script src="js/taches.js"></script>
+<script src="js/prive.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
