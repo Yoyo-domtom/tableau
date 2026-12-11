@@ -324,6 +324,7 @@ function envoyerClaude() {
   const texte = exportTexte(joints);
   if (A) natif("partager", texte, JSON.stringify(joints.map(f => ({fichier: f.fichier, nom: f.nom}))));
   else copierTexte(texte, "Copié. Colle-le dans ta conversation avec Claude.");
+  if (A && texte.includes('"cle":{')) noterCleEnvoyee();
   marquerEnvoi();
 }
 function copierExport() {
@@ -651,6 +652,9 @@ document.addEventListener("click", e => {
     case "cle-envoyer": envoyerCle(); break;
     case "envois-verifier": verifierEnvois(true); break;
     case "envoi-voir": voirEnvoi(id); break;
+    case "envoi-appliquer": appliquerEnvoi(id); break;
+    case "relier-claude": relierClaude(); break;
+    case "relier-plus-tard": D.config.relierPlusTard = maintenantIso(); sauver("D’accord, je te le reproposerai dans quelques jours"); break;
     case "envoi-refuser": armOr(t, () => refuserEnvoi(id)); break;
     case "pl-prec": plDeplacer(-1); break;
     case "pl-suiv": plDeplacer(1); break;

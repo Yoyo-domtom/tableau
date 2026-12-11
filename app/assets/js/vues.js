@@ -15,12 +15,13 @@ function labelRoute(r) {
 }
 
 /* ---------- morceaux communs ---------- */
-const VERSION_NOUVEAUTES = "2.5";
+const VERSION_NOUVEAUTES = "2.6";
 const NOUVEAUTES = [
+  "Relier l’appli à Claude : un bouton sur l’accueil, une seule fois. Ensuite, ce que vous décidez ensemble arrive tout seul, chiffré pour ton téléphone.",
+  "Les mises à jour de Claude sont cherchées à chaque fois que tu ouvres l’appli ; « Mettre à jour » sur l’accueil les ajoute d’un geste (Annuler juste après).",
   "Nouvel onglet À faire : tes tâches jour par jour, à cocher d’un doigt. Une tâche peut être pour un cours ou un contrôle, par exemple « Réviser · Thermique » samedi pour le contrôle de lundi.",
   "Sur un contrôle, « Préparer » te propose les jours où réviser et les ajoute à ta liste. Sur un cours, « Ajouter une tâche » la relie à ce cours.",
-  "Paramètres › Sécurité : un code d’accès (ou ton empreinte) pour ouvrir l’appli. Le contenu est caché dans les applis récentes.",
-  "Envois privés : crée ta clé dans Paramètres › Sécurité et envoie-la à Claude. Ses changements arriveront tout seuls, chiffrés pour ton téléphone : personne d’autre ne peut les lire."
+  "Paramètres › Sécurité : un code d’accès (ou ton empreinte) pour ouvrir l’appli. Le contenu est caché dans les applis récentes."
 ];
 function carteNouveautes() {
   return `<div class="block"><div class="notice chaud"><p class="notice-title">Nouveau dans le Tableau</p><ul class="nouv">${NOUVEAUTES.map(x => `<li>${esc(x)}</li>`).join("")}</ul><div class="btn-row"><button class="btn sm primary" type="button" data-act="nouveautes-ok">C’est noté</button><button class="btn sm" type="button" data-act="nouveautes-voir">Voir le mode d’emploi</button></div></div></div>`;
@@ -165,6 +166,7 @@ function corpsAccueil() {
   if (S.erreurChargement) h += `<div class="block"><div class="notice"><p class="notice-title">Ton tableau n’a pas pu être relu</p><p class="muted">La structure de départ est affichée. Restaure ta dernière sauvegarde depuis Paramètres, ou recolle le dernier message envoyé à Claude dans l’onglet Claude.</p></div></div>`;
   h += carteMaj();
   h += carteEnvois();
+  h += carteRelier();
   if (str(D.config.nouveautesVues) !== VERSION_NOUVEAUTES) h += carteNouveautes();
   h += zonePlanning();
   h += blocPropositions();
@@ -501,8 +503,9 @@ function vueAide() {
   <li>Sur un contrôle (son titre contient contrôle, partiel, DS, oral, rendu…), « Préparer » propose les jours où réviser : le samedi d’avant pour un contrôle en début de semaine, sinon deux jours avant. Chaque jour choisi devient une tâche, avec un rappel discret à 8 h.</li></ul>
   <h3>Code d’accès et envois privés</h3><ul>
   <li>Paramètres › Sécurité : un code de 4 à 8 chiffres, ou ton empreinte, est demandé pour ouvrir l’appli. Tu choisis quand il est redemandé. Code oublié : le verrouillage de ton téléphone permet d’en choisir un nouveau.</li>
+  <li>Sur l’accueil, « Relier à Claude » fait tout en une fois : la clé est créée et ton tableau part vers Claude avec elle. C’est aussi possible depuis Paramètres › Sécurité.</li>
   <li>« Créer ma clé » fabrique une clé que seul ton téléphone peut utiliser. Envoie-la à Claude : il chiffre ses changements pour elle et les publie sur le site de l’appli. Personne d’autre ne peut les lire.</li>
-  <li>À l’ouverture, l’appli regarde s’il y a un envoi. Tu vois les changements avant de les appliquer, et tu peux annuler juste après ou refuser l’envoi.</li></ul>
+  <li>À chaque ouverture, l’appli regarde si Claude a publié quelque chose. « Mettre à jour » sur l’accueil l’ajoute, « Voir le détail » montre chaque changement avant ; tu peux annuler juste après ou refuser l’envoi.</li></ul>
   <h3>Mises à jour</h3><ul>
   <li>Quand une nouvelle version sort, une carte apparaît en haut de l’accueil : « Mettre à jour » télécharge la version, Android te demande de confirmer, et tes données restent en place.</li>
   <li>La première fois, Android demande d’autoriser le Tableau à installer des mises à jour : active « Autoriser cette source », puis reviens.</li>

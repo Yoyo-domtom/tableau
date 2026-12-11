@@ -50,6 +50,8 @@ function verifierMaj(manuel) {
   MAJ.erreur = "";
   majVuesMaj();
   natif("majVerifier", adresseMaj());
+  // « Vérifier » regarde aussi si Claude a publié quelque chose pour ce téléphone.
+  if (manuel && typeof verifierEnvois === "function") verifierEnvois(false);
 }
 /** Au démarrage et au retour dans l'appli : au plus une fois toutes les 6 h. */
 function verifierMajAuto() {

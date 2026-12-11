@@ -229,9 +229,32 @@ function creerCle() {
 }
 function recevoirCle(d) {
   ENV.creation = false;
-  if (ST.route === "reglages") render();
-  if (d.ok) toast("Clé créée. Envoie-la à Claude pour qu’il puisse t’écrire en privé.", {label: "Envoyer", fn: envoyerCle});
-  else toast("La clé n’a pas pu être créée.");
+  const relier = ENV.relier;
+  ENV.relier = false;
+  if (ST.route === "reglages" || ST.route === "accueil") render();
+  if (!d.ok) { toast("La clé n’a pas pu être créée. Réessaie depuis Paramètres › Sécurité."); return; }
+  if (relier) { envoyerClaude(); toast("Choisis Claude, puis ta conversation avec lui."); return; }
+  toast("Clé créée. Envoie-la à Claude pour qu’il puisse t’écrire en privé.", {label: "Envoyer", fn: envoyerCle});
+}
+/** « Relier à Claude » : la clé est créée si besoin, puis le tableau part vers Claude avec elle (une seule fois). */
+function relierClaude() {
+  if (!A || typeof A.cleCreer !== "function") { seulementAndroid(); return; }
+  if (etatCle().existe) { envoyerClaude(); toast("Choisis Claude, puis ta conversation avec lui."); return; }
+  ENV.relier = true;
+  creerCle();
+}
+/** La clé est partie vers Claude (dans le tableau envoyé ou seule) : la carte « Relier » disparaît. */
+function noterCleEnvoyee() {
+  const c = A && typeof A.cleEtat === "function" ? etatCle() : {};
+  if (c.existe && D.config.cleEnvoyee !== c.id) { D.config.cleEnvoyee = c.id; ecrire(); }
+}
+function carteRelier() {
+  if (!A || typeof A.cleEtat !== "function" || !baseSite()) return "";
+  const c = etatCle();
+  if (!c.possible || (c.existe && D.config.cleEnvoyee === c.id)) return "";
+  const plusTard = Date.parse(str(D.config.relierPlusTard));
+  if (plusTard && Date.now() - plusTard < 3 * 86400e3) return "";
+  return `<div class="block"><div class="notice chaud"><p class="notice-title">${ICON.envoyer}Relier l’appli à Claude</p><p>Une seule fois. Ensuite, tout ce que vous décidez ensemble, Claude l’ajoute lui-même : ça arrive ici à l’ouverture, chiffré pour ton téléphone, sans copier-coller.</p><div class="btn-row"><button class="btn sm primary" type="button" data-act="relier-claude"${ENV.creation ? " disabled" : ""}>${ENV.creation ? "Création de la clé…" : "Relier à Claude"}</button><button class="btn sm" type="button" data-act="relier-plus-tard">Plus tard</button></div></div></div>`;
 }
 function envoyerCle() {
   const c = etatCle();
@@ -239,6 +262,7 @@ function envoyerCle() {
   const t = "Voici ma clé Tableau pour les envois privés (appli Android " + (INFOS.version || "") + ").\nClé " + idCle(c.id) + " :\n" + c.publique
     + "\n\nGarde-la pour chiffrer les changements de mon Tableau (outils/envoyer.py du dépôt) et publie-les : l’appli les récupère toute seule.";
   if (A) natif("partager", t, "[]"); else copierTexte(t, "Copié");
+  noterCleEnvoyee();
 }
 
 /* ---------- envois privés : liste sur le site, téléchargement, ouverture avec la clé, aperçu, application ---------- */
@@ -268,14 +292,13 @@ function verifierEnvois(manuel) {
   natif("envoisLire", baseSite() + "envois/index.json");
   if (ST.route === "reglages") render();
 }
-/** À l'ouverture : toutes les 30 min, ou toutes les 2 min pendant les 6 h qui suivent une demande envoyée à Claude. */
+/** À chaque ouverture ou retour dans l'appli (au plus une fois par minute) : ce que Claude publie arrive tout de suite. */
 function verifierEnvoisAuto() {
   if (VR.actif || !D || !envoisPossibles()) return;
   const r = reglagesEnvois();
   if (!r.auto) return;
-  const t = Date.parse(r.verifie), demande = Date.parse(str(D.config.dernierEnvoi));
-  const pas = demande && Date.now() - demande < 6 * 3600e3 ? 2 * 60e3 : 30 * 60e3;
-  if (t && Date.now() - t < pas) return;
+  const t = Date.parse(r.verifie);
+  if (t && Date.now() - t < 60e3) return;
   if (!etatCle().existe) return;
   verifierEnvois(false);
 }
@@ -312,12 +335,19 @@ function recevoirEnvoi(d) {
   if (!p || p.kind !== "changes") { noterEnvoi(id, "illisible"); return; }
   ENV.recus = ENV.recus.filter(x => x.id !== id).concat([{id, p, n: apercuChangements(p.obj).length}]);
   if (ST.route === "accueil") { const hb = $("#home-body"); if (hb) hb.innerHTML = corpsAccueil(); }
-  toast("Claude t’a envoyé des changements", {label: "Voir", fn: () => voirEnvoi(id)});
+  toast("Claude t’a envoyé une mise à jour", {label: "Mettre à jour", fn: () => appliquerEnvoi(id)});
 }
 function voirEnvoi(id) {
   const e = ENV.recus.find(x => x.id === id);
   if (!e) return;
   feuilleApercu(e.p, {envoi: id});
+}
+function appliquerEnvoi(id) {
+  const e = ENV.recus.find(x => x.id === id);
+  if (!e) return;
+  ST.apercu = e.p;
+  ST.envoi = id;
+  appliquerCode();
 }
 function refuserEnvoi(id) {
   noterEnvoi(id, "refuse");
@@ -328,5 +358,6 @@ function refuserEnvoi(id) {
 function carteEnvois() {
   if (!ENV.recus.length) return "";
   const l = ENV.recus.slice(-3);
-  return `<div class="block"><div class="notice chaud"><p class="notice-title">${ICON.envoyer}${l.length > 1 ? plural(l.length, "envoi") + " privés de Claude" : "Envoi privé de Claude"}</p><p>${l.length > 1 ? "Des changements t’attendent." : plural(l[0].n, "changement") + " à voir avant de " + (l[0].n > 1 ? "les appliquer." : "l’appliquer.")}</p><div class="btn-row">${l.map((e, i) => `<button class="btn sm${i === l.length - 1 ? " primary" : ""}" type="button" data-act="envoi-voir" data-id="${esc(e.id)}">${l.length > 1 ? "Voir l’envoi " + (i + 1) : "Voir les changements"}</button>`).join("")}</div></div></div>`;
+  const e = l[0];
+  return `<div class="block"><div class="notice chaud"><p class="notice-title">${ICON.envoyer}${l.length > 1 ? "Claude t’a envoyé " + plural(l.length, "mise à jour", "mises à jour") : "Claude t’a envoyé une mise à jour"}</p><p>${plural(e.n, "changement")}${l.length > 1 ? " dans la plus ancienne" : ""}. Tu pourras annuler juste après.</p><div class="btn-row"><button class="btn sm primary" type="button" data-act="envoi-appliquer" data-id="${esc(e.id)}">Mettre à jour</button><button class="btn sm" type="button" data-act="envoi-voir" data-id="${esc(e.id)}">Voir le détail</button></div></div></div>`;
 }
