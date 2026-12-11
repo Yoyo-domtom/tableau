@@ -114,28 +114,84 @@ function resumeNettoye(resume, code) {
 const salles = lieu => [...str(lieu).matchAll(/\b([A-Za-zÀ-ÿ]{1,6})\s?(\d{1,2})[.,](\d{2,3})\b/g)].map(x => ({code: x[0].replace(/\s+/g, " "), bat: String(Number(x[2])), num: x[3]}));
 const etageDe = k => (k === 0 ? "rez-de-chaussée" : k === 1 ? "1er étage" : k + "e étage");
 const etageSalle = s => (s.num.length === 3 ? etageDe(Number(s.num[0])) : "");
-function lieuCours(loc, campus) {
+function lieuCours(loc, campus, ch) {
   const s = salles(loc)[0];
   if (!s) return str(loc).replace(/\s+/g, " ").trim().slice(0, 120);
-  const e = etageSalle(s);
-  return ["Salle " + s.code, "bât. " + s.bat + (e ? ", " + e : ""), campus].filter(Boolean).join(" · ");
+  const e = etageSalle(s) || (ch && ch.bat === s.bat ? ch.etage : "");
+  return ["Salle " + s.code, "bât. " + s.bat + (e ? ", " + e : ""), campus || (ch && ch.campus) || ""].filter(Boolean).join(" · ");
 }
 const cleSalle = lieu => { const s = salles(lieu); return s.length ? s.map(x => x.code.replace(/\s/g, "").toUpperCase()).join("+") : norm(lieu).replace(/\s+/g, " ").trim(); };
 const salleCourte = lieu => { const s = salles(lieu)[0]; return s ? s.code : (str(lieu).split(" · ")[0] || "sans salle"); };
-/** Enseignant dans la description : « NOTINGHER Petru » ou « Enseignant : NOTINGHER Petru » → « Petru Notingher ». */
+const capNom = t => t.toLowerCase().replace(/(^|[ '-])(\p{L})/gu, (a, b, c) => b + c.toUpperCase());
+const MOTS_NON_NOM = /\b(ENERGIES?|ÉNERGIES?|GREEN|MASTER|LICENCE|GROUPES?|APPRENTISSAGE|ALTERNANCE|ALTERNANTS?|CM|TD|TP|SALLE|AMPHI|BAT|BÂT|BATIMENT|BÂTIMENT|EXAMENS?|PARTIEL|CONTROLE|CONTRÔLE|PROJET|TUTORE|TUTORÉ|VISIO|DISTANCIEL|TRIOLET|MONTPELLIER)\b/i;
+/** Enseignant dans la description : « NOTINGHER Petru », « HEHLEN  BERNARD » (nom puis prénom, tout en capitales)
+    ou « Enseignant : … » → « Petru Notingher », « Bernard Hehlen ». */
 function profDe(desc) {
   for (let l of str(desc).split("\n")) {
-    l = l.trim().replace(/^(?:enseignants?|intervenants?|prof(?:esseur)?s?|responsables?)\s*:\s*/i, "");
-    if (!l || /export|modifi|^\(|groupe|^gr\b|master|licence|^[ml]\d\b/i.test(l)) continue;
+    l = l.trim().replace(/\s{2,}/g, " ").replace(/^(?:enseignants?|intervenants?|prof(?:esseur)?s?|responsables?)\s*:\s*/i, "");
+    if (!l || /export|modifi|^\(|groupe|^gr\b|master|licence|^[ml]\d\b|\/|\d/i.test(l)) continue;
     const m = /^([A-ZÀ-ÖØ-Þ][A-ZÀ-ÖØ-Þ' -]{1,40}?)\s+([A-ZÀ-ÖØ-Þ][a-zß-öø-ÿ'-]+(?:[ -][A-ZÀ-ÖØ-Þ][a-zß-öø-ÿ'-]+)*)$/.exec(l);
-    if (m) return m[2] + " " + m[1].toLowerCase().replace(/(^|[ '-])(\p{L})/gu, (a, b, c) => b + c.toUpperCase());
+    if (m) return m[2] + " " + capNom(m[1]);
+    if (/^[A-ZÀ-ÖØ-Þ'-]{2,}(?: [A-ZÀ-ÖØ-Þ'-]{2,}){1,3}$/.test(l) && !MOTS_NON_NOM.test(l)) {
+      const mots = l.split(" ");
+      return capNom(mots[mots.length - 1]) + " " + capNom(mots.slice(0, -1).join(" "));
+    }
   }
   return "";
 }
-function texteCours(code, prof, loc) {
+/** Chemin du lieu sur le planning de la fac : « Montpellier / Triolet / 16 / RdC » → campus, bâtiment, étage. */
+function cheminLieu(...textes) {
+  for (const t of textes) {
+    for (const l of str(t).split("\n")) {
+      const p = l.split("/").map(x => x.trim()).filter(Boolean);
+      if (p.length < 3) continue;
+      const i = p.findIndex(x => /^\d{1,3}[A-Z]?$/.test(x));
+      if (i < 1) continue;
+      const e = p[i + 1] || "";
+      const etage = /^(rdc|r\.?d\.?c\.?|rez[- ]de[- ]chauss[ée]e)$/i.test(e) ? "rez-de-chaussée" : /^(\d{1,2})\s*(?:er|e|ème)?$/i.test(e) ? etageDe(Number(/\d+/.exec(e)[0])) : "";
+      return {campus: p[i - 1], bat: p[i], etage};
+    }
+  }
+  return null;
+}
+/** Nom du cours dans le calendrier (« Thermique », « Bio-ressources et bioconversion ») : une ligne en minuscules,
+    qui n'est ni un groupe, ni une salle, ni un chemin de lieu. */
+function nomsCours(resume, desc) {
+  const l = [];
+  // Le titre d'abord, puis la description ; les lignes qui sont un nom d'enseignant ne comptent pas.
+  for (const x of [...str(resume).split(/\n| - /), ...str(desc).split("\n")]) {
+    const t = x.trim();
+    if (t.length < 4 || t.length > 90 || !/[a-zà-ÿ]/.test(t) || /\/|^\(|export|^[ml]\d\b|groupe/i.test(t) || profDe(t)) continue;
+    l.push(t.replace(CODE_UE_RE, "").replace(/\b(?:CM|TD|TP)\b/g, "").replace(/\s{2,}/g, " ").replace(/^[\s\-–·:|,]+|[\s\-–·:|,]+$/g, "").trim());
+  }
+  return l.filter(t => t.length >= 4);
+}
+const cleNom = t => norm(t).replace(/[^a-z0-9]+/g, " ").trim();
+/** Dossiers de matières (sans sous-dossier) rangés sous Master › Cours, par nom simplifié. */
+function matieresParNom() {
+  const l = [];
+  for (const id of S.vis) {
+    const n = S.N.get(id);
+    if (!n || n.type !== "dossier" || !chain(id).some(x => x.id === "master-cours") || id === "master-cours") continue;
+    if (visKids(id).some(k => k.type === "dossier")) continue;
+    const k = cleNom(n.titre);
+    if (k.length >= 5) l.push([k, id]);
+  }
+  return l;
+}
+function matiereParNom(noms, liste) {
+  for (const nom of noms) {
+    const k = cleNom(nom);
+    if (k.length < 5) continue;
+    for (const [t, id] of liste) if (t === k || t.startsWith(k + " ") || k.startsWith(t + " ") || (t.length >= 8 && k.startsWith(t))) return id;
+  }
+  return "";
+}
+function texteCours(code, prof, loc, ch) {
   const s = salles(loc)[0], brut = str(loc).replace(/\s+/g, " ").trim();
   const l1 = [code, prof].filter(Boolean).join(" · ");
-  const l2 = s ? "Bâtiment " + s.bat + (etageSalle(s) ? ", " + etageSalle(s) : "") : "";
+  const e = s ? etageSalle(s) || (ch && ch.bat === s.bat ? ch.etage : "") : "";
+  const l2 = s ? "Bâtiment " + s.bat + (e ? ", " + e : "") : "";
   const l3 = s && brut && brut.replace(/\s/g, "").toUpperCase() !== s.code.replace(/\s/g, "").toUpperCase() ? brut : "";
   return [l1, l2, l3].filter(Boolean).join("\n");
 }
@@ -154,7 +210,7 @@ const quandCourt = (d, h) => F_DAY.format(pd(d)) + " " + fmtHeure(h);
 /** Compare le calendrier aux cours du tableau : changements (format tableau-changes) et lignes lisibles. */
 function comparerEdt(evs) {
   const t = today();
-  const codes = codesUE(), inverse = new Map([...codes].map(([c, id]) => [id, c]));
+  const codes = codesUE(), inverse = new Map([...codes].map(([c, id]) => [id, c])), parNom = matieresParNom();
   const geres = [...S.N.values()].filter(gereParEdt);
   const campus = campusEdt(geres);
   const modele = geres.filter(n => n.rappel != null).sort((a, b) => (b.date + b.heure).localeCompare(a.date + a.heure))[0];
@@ -179,16 +235,21 @@ function comparerEdt(evs) {
     const resume = str(e.SUMMARY), desc = str(e.DESCRIPTION), loc = str(e.LOCATION);
     let code = "";
     for (const x of (resume + "\n" + desc).matchAll(CODE_UE_RE)) { if (codes.has(x[1])) { code = x[1]; break; } if (!code) code = x[1]; }
-    const dossier = codes.get(code) || "";
+    const noms = nomsCours(resume, desc);
+    let dossier = codes.get(code) || "";
+    if (!dossier) { dossier = matiereParNom(noms, parNom); if (dossier && inverse.has(dossier)) code = inverse.get(dossier); }
     if (!dossier) inconnus.add((resume || code || "Sans titre").slice(0, 80));
     const type = typeCours(resume) || typeCours(e.CATEGORIES) || typeCours(desc);
     const exam = EXAM_RE.exec(resume) || EXAM_RE.exec(str(e.CATEGORIES));
-    const court = dossier ? nomCourt(dossier) : resumeNettoye(resume, code);
+    const ch = cheminLieu(loc, desc);
+    const court = dossier ? nomCourt(dossier) : (noms[0] && noms[0] !== code ? (noms[0].length > 40 ? noms[0].slice(0, 39).trim() + "…" : noms[0]) : resumeNettoye(resume, code));
     const titre = exam ? court + " · " + cap(exam[1].toLowerCase()) : court + (type ? " (" + type + ")" : "");
-    voulus.push({uid: str(e.UID).slice(0, 300), date: s.date, heure: fromMin(s.min), fin: fromMin(finMin), titre, lieu: lieuCours(loc, campus),
-      texte: texteCours(code, profDe(desc), loc), parent: dossier || parDefaut, code, cle: code + "|" + (exam ? "X" : type)});
+    voulus.push({uid: str(e.UID).slice(0, 300), date: s.date, heure: fromMin(s.min), fin: fromMin(finMin), titre, lieu: lieuCours(loc, campus, ch),
+      texte: texteCours(code, profDe(desc), loc, ch), parent: dossier || parDefaut, code, cle: code + "|" + (exam ? "X" : type),
+      brut: {resume: resume.slice(0, 200), lieu: loc.slice(0, 200), description: desc.slice(0, 400)}});
   }
-  const vide = {c: {format: "tableau-changes", version: 2, nodes: [], corbeille: []}, lignes: [], reconnus: 0, nb: nbCal, fin, inconnus: [...inconnus], risque: false, compte: {}};
+  const exemple = voulus.slice().sort((a, b) => (a.date + a.heure).localeCompare(b.date + b.heure))[0];
+  const vide = {c: {format: "tableau-changes", version: 2, nodes: [], corbeille: []}, lignes: [], reconnus: 0, nb: nbCal, fin, inconnus: [...inconnus], risque: false, compte: {}, exemple: exemple ? exemple.brut : null};
   if (!fin) return vide;
   const noeuds = geres.filter(n => n.date >= t && n.date <= fin).map(n => ({n, date: n.date, heure: n.heure,
     cle: (CODE_TETE_RE.exec(str(n.texte)) || [])[1] || inverse.get(n.parent) || ""}))
@@ -245,7 +306,7 @@ function comparerEdt(evs) {
   }
   lignes.sort((a, b) => a.d.localeCompare(b.d));
   return {c: {format: "tableau-changes", version: 2, nodes, corbeille}, lignes: lignes.map(l => ({k: l.k, t: l.t})), reconnus: paires.length, nb: nbCal, fin,
-    inconnus: [...inconnus].slice(0, 12), compte, gere: noeuds.length,
+    inconnus: [...inconnus].slice(0, 12), compte, gere: noeuds.length, exemple: exemple ? exemple.brut : null,
     risque: compte.annule > 3 && compte.annule > noeuds.length * 0.25};
 }
 function resumeEdt(cp) {
@@ -307,7 +368,7 @@ function recevoirEdt(d) {
     return;
   }
   const prop = comparerEdt(evs);
-  majReglagesEdt({erreur: prop.nb ? "" : "vide", derniere: maintenantIso(), nb: prop.nb, inconnus: prop.inconnus});
+  majReglagesEdt({erreur: prop.nb ? "" : "vide", derniere: maintenantIso(), nb: prop.nb, inconnus: prop.inconnus, exemple: prop.exemple || undefined});
   if (!prop.nb) { ecrire(); if (manuel) toast(MSG_EDT.vide); if (ST.route === "reglages") render(); return; }
   const r = reglagesEdt();
   if (!prop.c.nodes.length && !prop.c.corbeille.length) {
@@ -377,7 +438,7 @@ function delierEdt() {
 function etatEdtExport() {
   const r = reglagesEdt();
   if (!lienEdt() && !r.derniere) return null;
-  return {relie: !!lienEdt(), auto: r.auto, derniere: r.derniere || undefined, cours: r.nb || 0, erreur: r.erreur || undefined, inconnus: r.inconnus && r.inconnus.length ? r.inconnus : undefined};
+  return {relie: !!lienEdt(), auto: r.auto, derniere: r.derniere || undefined, cours: r.nb || 0, erreur: r.erreur || undefined, inconnus: r.inconnus && r.inconnus.length ? r.inconnus : undefined, exemple: r.exemple || undefined};
 }
 
 /* ---------- affichage ---------- */
@@ -396,7 +457,7 @@ function feuilleEdt(prop) {
 }
 function feuilleLienEdt(colle) {
   ouvrirFeuille(formFeuille("f-edt-lien", "Lien de l’emploi du temps", `
-    <ol class="etapes"><li>Dans l’ENT : onglet <b>Scolarité</b>, vignette <b>Planning</b>.</li><li><b>Préférences</b> : coche tes groupes.</li><li>Bouton <b>iCal</b> : copie le lien (il est très long, c’est normal).</li></ol>
+    <ol class="etapes"><li>Dans l’ENT : vignette <b>Plateforme ROSE</b>.</li><li>Vignette <b>PROSE - Abonnement iCal à mon emploi du temps</b>.</li><li>Copie le lien (il est très long, c’est normal).</li></ol>
     <div class="field"><label for="edt-lien">Lien iCal</label><textarea id="edt-lien" rows="3" placeholder="https://…" autocomplete="off" spellcheck="false">${esc(str(colle).slice(0, 4000))}</textarea></div>
     <p class="hint">Le lien reste dans ton téléphone. Tu peux aussi l’envoyer à Claude dans le chat : il te le mettra dans l’appli.</p>`, "Enregistrer"), "edt-lien", "#edt-lien");
 }
@@ -413,7 +474,7 @@ function carteEdt() {
 function sectionEdt() {
   const r = reglagesEdt(), lien = lienEdt(), lecture = lectureEdt();
   if (!lien) return `<div class="card"><p>Relie l’emploi du temps de la fac : l’appli vérifiera tes cours à chaque ouverture (horaires, salles, cours annulés) et mettra le planning à jour.</p>
-    <ol class="etapes"><li>Dans l’ENT : <b>Scolarité</b> › <b>Planning</b>.</li><li><b>Préférences</b> : coche tes groupes.</li><li>Bouton <b>iCal</b> : copie le lien.</li></ol>
+    <ol class="etapes"><li>Dans l’ENT : vignette <b>Plateforme ROSE</b>.</li><li>Vignette <b>PROSE - Abonnement iCal à mon emploi du temps</b>.</li><li>Copie le lien.</li></ol>
     <div class="btn-row"><button class="btn sm primary" type="button" data-act="edt-coller">${ICON.coller || ""}<span>Coller le lien</span></button><button class="btn sm" type="button" data-act="edt-saisir">Le taper</button></div>
     <p class="hint">Tu peux aussi l’envoyer à Claude dans le chat : il le mettra dans l’appli pour toi.</p></div>`;
   const etat = lecture ? "Lecture en cours…" : r.erreur ? messageEdt(r.erreur) : r.derniere && fmtStamp(r.derniere) ? `Vérifié ${fmtStamp(r.derniere)} · ${plural(r.nb, "cours", "cours")} dans le calendrier` : "Pas encore vérifié";

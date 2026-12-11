@@ -498,7 +498,7 @@ function vueAide() {
   <li>Un événement peut se répéter (chaque semaine, du lundi au vendredi…) et n’apparaître que les semaines d’école ou d’entreprise.</li>
   <li>La pastille de la semaine dit si tu es à l’école ou en entreprise. Le rythme complet se remplit dans Paramètres.</li></ul>
   <h3>Emploi du temps de la fac</h3><ul>
-  <li>Dans l’ENT : Scolarité › Planning › Préférences (coche tes groupes), puis le bouton iCal donne un lien. Colle-le dans Paramètres › Emploi du temps de la fac, ou envoie-le à Claude dans le chat.</li>
+  <li>Dans l’ENT : vignette « Plateforme ROSE », puis « PROSE - Abonnement iCal à mon emploi du temps » : copie le lien. Colle-le dans Paramètres › Emploi du temps de la fac, ou envoie-le à Claude dans le chat. Si la fac change ses liens, il suffit de recoller le nouveau.</li>
   <li>À chaque ouverture (au plus toutes les 3 heures), l’appli lit ce calendrier et met tes cours à jour : horaires, salles, nouveaux cours, cours annulés (ils vont à la corbeille). Une carte sur l’accueil dit ce qui a changé, et « Annuler » remet tout.</li>
   <li>La première fois, ou si beaucoup de cours disparaissaient d’un coup, elle te montre les changements avant de les faire. Le passé n’est jamais modifié, et le lien reste dans ton téléphone.</li></ul>
   <h3>À faire</h3><ul>
