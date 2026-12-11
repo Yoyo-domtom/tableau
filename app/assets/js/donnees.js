@@ -30,7 +30,7 @@ const STATUT_LABEL = {"a-faire": "À faire", "en-cours": "En cours", "fait": "Fa
 const WIRES = ["marron", "noir", "gris", "bleu", "vertjaune", "violet", "rouge"];
 const WIRE_LABEL = {marron: "Marron", noir: "Noir", gris: "Gris", bleu: "Bleu", vertjaune: "Vert-jaune", violet: "Violet", rouge: "Rouge"};
 const SEMAINES = {ecole: "École", entreprise: "Entreprise", conges: "Congés", examens: "Examens"};
-const NODE_KEYS = ["parent", "type", "titre", "texte", "info", "date", "heure", "fin", "dateFin", "lieu", "statut", "couleur", "ordre", "corbeille", "epingle", "rappel", "rappelMode", "rappelDuree", "rappelFois", "rappelEcart", "repete", "evaluations", "lie", "lieDate"];
+const NODE_KEYS = ["parent", "type", "titre", "texte", "info", "date", "heure", "fin", "dateFin", "lieu", "statut", "couleur", "ordre", "corbeille", "epingle", "rappel", "rappelMode", "rappelDuree", "rappelFois", "rappelEcart", "repete", "evaluations", "lie", "lieDate", "edt"];
 const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HEURE_RE = /^\d{2}:\d{2}$/;
@@ -108,6 +108,8 @@ function cleanNode(id, v) {
     // 2.5 : une tâche peut être « pour » un cours ou un contrôle (id de l'événement, date de l'occurrence).
     lie: ID_RE.test(str(v.lie)) ? v.lie : "",
     lieDate: DATE_RE.test(str(v.lieDate)) ? v.lieDate : "",
+    // 2.7 : cours tenu à jour par l'emploi du temps de la fac (identifiant du cours dans le calendrier iCal).
+    edt: str(v.edt).slice(0, 300),
     cree: str(v.cree), maj: str(v.maj), majPar: str(v.majPar)
   };
 }
@@ -481,7 +483,9 @@ const POUR_CLAUDE = "Réponds avec un seul bloc JSON qui commence par {\"format\
   + "date (AAAA-MM-JJ), heure et fin (HH:MM), dateFin (événement sur plusieurs jours), lieu, statut (a-faire|en-cours|fait), couleur (marron|noir|gris|bleu|vertjaune|violet|rouge), "
   + "rappel (minutes avant, -1 pour aucun), rappelMode (discret|vibreur|sonnerie|alarme), rappelDuree (secondes de sonnerie ou vibration en boucle, 0 = une fois), rappelFois (nombre de rappels), rappelEcart (minutes entre deux rappels), repete ({freq: jour|semaine|mois, intervalle, jours [1=lundi…7], jusqua, sauf [dates], semaines: ecole|entreprise}), "
   + "evaluations ([{titre, note, sur, coef, date}]), epingle, lie (tâche : id du cours ou du contrôle pour lequel elle est à faire) et lieDate (AAAA-MM-JJ de cette occurrence). Nouvel id : minuscules, chiffres et tirets. "
-  + "Si « cle » est présent, le code peut aussi arriver en envoi privé : chiffré pour cette clé (outils/envoyer.py du dépôt de l’appli) et publié sur le site, l’appli le récupère toute seule. « envois » dit ce que Nathan en a fait.";
+  + "Si « cle » est présent, le code peut aussi arriver en envoi privé : chiffré pour cette clé (outils/envoyer.py du dépôt de l’appli) et publié sur le site, l’appli le récupère toute seule. « envois » dit ce que Nathan en a fait. "
+  + "Dans un envoi privé seulement : nouveauxFichiers ([{nom, type, parent, contenu en base64}]) ajoute des PDF ou des photos, rangés dans parent. "
+  + "« edt » : état de l’emploi du temps de la fac relié par lien iCal ; l’appli tient elle-même à jour les cours edt-… et ceux qui ont un champ edt (déplacements, salles, annulations), à partir d’aujourd’hui.";
 function compactNode(n) {
   const o = {id: n.id};
   for (const k of NODE_KEYS) {
@@ -523,6 +527,8 @@ function exportObjet() {
   if (cle.existe) o.cle = {id: cle.id, publique: cle.publique};
   const vus = reglagesEnvois().vus;
   if (Object.keys(vus).length) o.envois = vus;
+  const edt = typeof etatEdtExport === "function" ? etatEdtExport() : null;
+  if (edt) o.edt = edt;
   const plantage = str(natif("dernierPlantage"));
   if (ERREURS.length || plantage) o.erreurs = {page: ERREURS, plantage: plantage ? plantage.slice(0, 4000) : undefined};
   return o;
@@ -589,9 +595,10 @@ function coerce(k, v) {
   if (k === "rappelMode") return MODES_RAPPEL[v] ? v : "";
   if (k === "lie") return ID_RE.test(str(v)) ? str(v) : "";
   if (k === "lieDate") return DATE_RE.test(str(v)) ? str(v) : "";
+  if (k === "edt") return str(v).slice(0, 300);
   return str(v);
 }
-const blankNode = now => ({parent: "root", type: "note", titre: "", texte: "", info: "", date: "", heure: "", fin: "", dateFin: "", lieu: "", statut: "", couleur: "", ordre: 0, corbeille: false, epingle: false, rappel: null, rappelMode: "", rappelDuree: null, rappelFois: null, rappelEcart: null, repete: null, evaluations: [], lie: "", lieDate: "", cree: now, maj: now, majPar: ""});
+const blankNode = now => ({parent: "root", type: "note", titre: "", texte: "", info: "", date: "", heure: "", fin: "", dateFin: "", lieu: "", statut: "", couleur: "", ordre: 0, corbeille: false, epingle: false, rappel: null, rappelMode: "", rappelDuree: null, rappelFois: null, rappelEcart: null, repete: null, evaluations: [], lie: "", lieDate: "", edt: "", cree: now, maj: now, majPar: ""});
 const titreDe = id => { const n = D.nodes[id]; return n ? (str(n.titre) || "Sans titre") : id; };
 function apercuChangements(c) {
   const l = [];
@@ -604,6 +611,12 @@ function apercuChangements(c) {
   for (const f of (Array.isArray(c.fichiers) ? c.fichiers : [])) {
     if (!f || !D.fichiers[str(f.id)]) continue;
     l.push({k: "fichier", t: str(D.fichiers[f.id].nom) + (f.parent && D.nodes[f.parent] ? " → " + pathLabel(f.parent) : (f.nom ? " → « " + f.nom + " »" : ""))});
+  }
+  const titresNeufs = new Map((Array.isArray(c.nodes) ? c.nodes : []).filter(n => n && n.titre).map(n => [str(n.id), str(n.titre)]));
+  for (const f of (Array.isArray(c.nouveauxFichiers) ? c.nouveauxFichiers : [])) {
+    if (!f || !str(f.contenu)) continue;
+    const p = str(f.parent);
+    l.push({k: "ajout", t: (str(f.nom) || "Fichier") + (D.nodes[p] ? " → " + pathLabel(p) : titresNeufs.has(p) ? " → " + titresNeufs.get(p) : "")});
   }
   if (c.semaines && typeof c.semaines === "object") { const k = Object.keys(c.semaines).filter(x => DATE_RE.test(x)).length; if (k) l.push({k: "semaines", t: plural(k, "semaine") + " d’alternance"}); }
   if (c.config && typeof c.config === "object") {
@@ -634,6 +647,15 @@ function appliquerChangements(c) {
   for (const id of (Array.isArray(c.corbeille) ? c.corbeille : [])) {
     const prev = D.nodes[str(id)];
     if (prev && prev.corbeille !== true) { D.nodes[str(id)] = Object.assign({}, prev, {corbeille: true, maj: now, majPar: "claude"}); s.corbeille++; }
+  }
+  // 2.7 : fichiers livrés dans un envoi privé (PDF, photos), rangés par Android comme un fichier choisi à la main.
+  for (const f of (Array.isArray(c.nouveauxFichiers) ? c.nouveauxFichiers : [])) {
+    if (!f || !str(f.contenu)) continue;
+    let m = null;
+    try { m = JSON.parse(str(natif("envoiFichier", str(f.nom) || "Fichier", str(f.type), str(f.contenu))) || "{}"); } catch (e) { m = null; }
+    if (!m || m.erreur || !m.id) { s.fichiersRates = (s.fichiersRates || 0) + 1; continue; }
+    const p = str(f.parent);
+    for (const id of ajouterFichiers([m], D.nodes[p] ? p : "")) { D.fichiers[id].majPar = "claude"; s.fichiersNeufs = (s.fichiersNeufs || 0) + 1; }
   }
   for (const f of (Array.isArray(c.fichiers) ? c.fichiers : [])) {
     const prev = f && D.fichiers[str(f.id)];
@@ -676,6 +698,8 @@ function appliquerChangements(c) {
   if (s.modif) parts.push(plural(s.modif, "modification"));
   if (s.corbeille) parts.push(s.corbeille + " à la corbeille");
   if (s.fichiers) parts.push(plural(s.fichiers, "fichier rangé", "fichiers rangés"));
+  if (s.fichiersNeufs) parts.push(plural(s.fichiersNeufs, "fichier ajouté", "fichiers ajoutés"));
+  if (s.fichiersRates) parts.push(plural(s.fichiersRates, "fichier illisible", "fichiers illisibles"));
   if (s.semaines) parts.push(plural(s.semaines, "semaine"));
   if (s.rem) parts.push(plural(s.rem, "demande traitée", "demandes traitées"));
   if (s.reglages) parts.push("réglages des trajets");

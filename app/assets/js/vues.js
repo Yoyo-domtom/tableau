@@ -15,13 +15,11 @@ function labelRoute(r) {
 }
 
 /* ---------- morceaux communs ---------- */
-const VERSION_NOUVEAUTES = "2.6";
+const VERSION_NOUVEAUTES = "2.7";
 const NOUVEAUTES = [
-  "Relier l’appli à Claude : un bouton sur l’accueil, une seule fois. Ensuite, ce que vous décidez ensemble arrive tout seul, chiffré pour ton téléphone.",
-  "Les mises à jour de Claude sont cherchées à chaque fois que tu ouvres l’appli ; « Mettre à jour » sur l’accueil les ajoute d’un geste (Annuler juste après).",
-  "Nouvel onglet À faire : tes tâches jour par jour, à cocher d’un doigt. Une tâche peut être pour un cours ou un contrôle, par exemple « Réviser · Thermique » samedi pour le contrôle de lundi.",
-  "Sur un contrôle, « Préparer » te propose les jours où réviser et les ajoute à ta liste. Sur un cours, « Ajouter une tâche » la relie à ce cours.",
-  "Paramètres › Sécurité : un code d’accès (ou ton empreinte) pour ouvrir l’appli. Le contenu est caché dans les applis récentes."
+  "Ton emploi du temps de la fac se met à jour tout seul : colle le lien iCal de l’ENT dans Paramètres (ou envoie-le à Claude). À chaque ouverture, l’appli corrige les cours déplacés, les changements de salle et les cours annulés, et te dit ce qui a changé.",
+  "Nouveau planning : couleurs plus franches, cartes plus lisibles, l’heure qu’il est sur la grille, un mois plus clair et une liste jour par jour.",
+  "Claude peut maintenant t’envoyer des PDF (programmes, discours…) : ils arrivent rangés au bon endroit, avec « Mettre à jour » comme le reste."
 ];
 function carteNouveautes() {
   return `<div class="block"><div class="notice chaud"><p class="notice-title">Nouveau dans le Tableau</p><ul class="nouv">${NOUVEAUTES.map(x => `<li>${esc(x)}</li>`).join("")}</ul><div class="btn-row"><button class="btn sm primary" type="button" data-act="nouveautes-ok">C’est noté</button><button class="btn sm" type="button" data-act="nouveautes-voir">Voir le mode d’emploi</button></div></div></div>`;
@@ -166,6 +164,7 @@ function corpsAccueil() {
   if (S.erreurChargement) h += `<div class="block"><div class="notice"><p class="notice-title">Ton tableau n’a pas pu être relu</p><p class="muted">La structure de départ est affichée. Restaure ta dernière sauvegarde depuis Paramètres, ou recolle le dernier message envoyé à Claude dans l’onglet Claude.</p></div></div>`;
   h += carteMaj();
   h += carteEnvois();
+  h += carteEdt();
   h += carteRelier();
   if (str(D.config.nouveautesVues) !== VERSION_NOUVEAUTES) h += carteNouveautes();
   h += zonePlanning();
@@ -421,6 +420,7 @@ function vueReglages() {
   <section class="block"><h2 class="eyebrow">Toi</h2><div class="card"><div class="field"><label for="r-prenom">Prénom affiché sur l’accueil</label><input type="text" id="r-prenom" value="${esc(str(D.config.prenom))}" maxlength="40" autocomplete="off"></div></div></section>
   <section class="block"><h2 class="eyebrow">Sécurité</h2>${sectionSecurite()}</section>
   <section class="block"><h2 class="eyebrow">Mises à jour</h2>${sectionMaj()}</section>
+  <section class="block"><h2 class="eyebrow">Emploi du temps de la fac</h2>${sectionEdt()}</section>
   <section class="block"><h2 class="eyebrow">Prise en main</h2><div class="card">
     <fieldset class="field"><legend class="lbl">Je tiens mon téléphone</legend><div class="seg seg2">${[["gauche", "Main gauche"], ["droite", "Main droite"]].map(([v, l]) => `<label><input type="radio" name="r-main" value="${v}"${(D.config.main === "droite" ? "droite" : "gauche") === v ? " checked" : ""}><span>${l}</span></label>`).join("")}</div></fieldset>
     <p class="hint">Le bouton + et les boutons principaux se placent de ce côté, en bas de l’écran.</p></div></section>
@@ -497,6 +497,10 @@ function vueAide() {
   <li>Les pastilles d’agenda (École, Sport…) filtrent le planning. Touche encore la même pour tout revoir.</li>
   <li>Un événement peut se répéter (chaque semaine, du lundi au vendredi…) et n’apparaître que les semaines d’école ou d’entreprise.</li>
   <li>La pastille de la semaine dit si tu es à l’école ou en entreprise. Le rythme complet se remplit dans Paramètres.</li></ul>
+  <h3>Emploi du temps de la fac</h3><ul>
+  <li>Dans l’ENT : Scolarité › Planning › Préférences (coche tes groupes), puis le bouton iCal donne un lien. Colle-le dans Paramètres › Emploi du temps de la fac, ou envoie-le à Claude dans le chat.</li>
+  <li>À chaque ouverture (au plus toutes les 3 heures), l’appli lit ce calendrier et met tes cours à jour : horaires, salles, nouveaux cours, cours annulés (ils vont à la corbeille). Une carte sur l’accueil dit ce qui a changé, et « Annuler » remet tout.</li>
+  <li>La première fois, ou si beaucoup de cours disparaissaient d’un coup, elle te montre les changements avant de les faire. Le passé n’est jamais modifié, et le lien reste dans ton téléphone.</li></ul>
   <h3>À faire</h3><ul>
   <li>L’onglet À faire range tes tâches par jour : en retard, aujourd’hui, demain, les jours suivants, plus tard et sans date. Touche le rond pour cocher, « Faites » en bas pour revoir ce qui est coché.</li>
   <li>Une tâche peut être pour un cours ou un contrôle : elle s’affiche sur sa page, et la liste dit pour quoi elle est.</li>

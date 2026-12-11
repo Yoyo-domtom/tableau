@@ -102,7 +102,7 @@ function plSemaine() {
   if (we === "non" || (we === "auto" && !reel(jours[5]) && !reel(jours[6]))) jours = jours.slice(0, 5);
   const t = today();
   let h = sousTitreSemaine(l);
-  h += `<div class="wk-head" style="--n:${jours.length}"><span></span>${jours.map(d => `<button class="wk-day${d === t ? " today" : ""}" type="button" data-act="pl-ouvrir-jour" data-date="${d}" aria-label="${esc(jourLong(d))}"><span class="sd-wd">${esc(wdCourt(d))}</span><span class="sd-n">${pd(d).getDate()}</span></button>`).join("")}</div>`;
+  h += `<div class="wk-head" style="--n:${jours.length}"><span></span>${jours.map(d => `<button class="wk-day${d === t ? " today" : ""}${isoDow(d) >= 6 ? " we" : ""}" type="button" data-act="pl-ouvrir-jour" data-date="${d}" aria-label="${esc(jourLong(d))}"><span class="sd-wd">${esc(wdCourt(d))}</span><span class="sd-n">${pd(d).getDate()}</span></button>`).join("")}</div>`;
   h += rangJournee(jours, par, true);
   h += astuceGrille();
   h += grille(jours, par, 46);
@@ -143,10 +143,12 @@ function grille(jours, par, hh) {
   h1 = Math.min(24, Math.max(h1, h0 + 8));
   const rangs = h1 - h0, t = today(), mn = nowMin(), etroit = jours.length > 3;
   let h = `<div class="tg" style="--hh:${hh}px;--rows:${rangs};--n:${jours.length}" data-h0="${h0}" data-hh="${hh}">`;
-  h += `<div class="tg-hours">${Array.from({length: rangs}, (_, i) => `<span class="tg-h" style="top:${i * hh}px${i === 0 ? ";transform:none" : ""}">${h0 + i} h</span>`).join("")}</div><div class="tg-cols">`;
+  const yMaint = jours.includes(t) && mn >= h0 * 60 && mn <= h1 * 60 ? (mn - h0 * 60) / 60 * hh : null;
+  // L'heure qu'il est s'affiche dans la marge ; l'heure pleine qu'elle cacherait s'efface.
+  h += `<div class="tg-hours">${Array.from({length: rangs}, (_, i) => yMaint != null && Math.abs(i * hh - yMaint) < 12 ? "" : `<span class="tg-h" style="top:${i * hh}px${i === 0 ? ";transform:none" : ""}">${h0 + i} h</span>`).join("")}${yMaint != null ? `<span class="tg-h maint" style="top:${yMaint}px">${fmtCourt(mn)}</span>` : ""}</div><div class="tg-cols">`;
   for (const d of jours) {
     const evs = disposer((par.get(d) || []).filter(o => !o.journee));
-    h += `<div class="tg-col${d === t ? " today" : ""}" data-act="pl-creneau" data-date="${d}">`;
+    h += `<div class="tg-col${d === t ? " today" : ""}${isoDow(d) >= 6 ? " we" : ""}" data-act="pl-creneau" data-date="${d}">`;
     if (d === t && mn >= h0 * 60 && mn <= h1 * 60) h += `<div class="tg-now" style="top:${(mn - h0 * 60) / 60 * hh}px"></div>`;
     for (const o of evs) {
       const haut = (o.s - h0 * 60) / 60 * hh;
@@ -154,14 +156,15 @@ function grille(jours, par, hh) {
       // Colonnes étroites (semaine) : les événements qui se chevauchent sont décalés en cascade plutôt que coupés en lamelles.
       const cascade = etroit && o.ncol > 1;
       const w = cascade ? 72 : 100 / o.ncol, gauche = cascade ? o.col * (28 / (o.ncol - 1)) : o.col * w;
+      const marge = etroit ? 1 : 2; // colonnes étroites : un pixel de plus pour le texte
       const court = ht < 34;
       const passe = d < t || (d === t && o.e <= mn);
       const meta = [fmtCourt(o.s) + "–" + fmtCourt(o.e), o.n.lieu].filter(Boolean).join(" · ");
       if (o.virtuel) {
-        h += `<button class="ev trajet${court ? " court" : ""}${etroit ? " etroit" : ""}${passe ? " passe" : ""}" type="button" style="top:${haut}px;height:${ht}px;left:calc(${gauche}% + 2px);width:calc(${w}% - 4px);z-index:${1 + o.col}" data-act="trajet" data-date="${o.date}" aria-label="${esc(o.n.titre + ", " + fmtPlage(o))}"><span class="ev-t">${ICON.train}${etroit ? "" : `<span>${esc(o.n.titre)}</span>`}</span>${court || etroit ? "" : `<span class="ev-m">${esc(meta)}</span>`}</button>`;
+        h += `<button class="ev trajet${court ? " court" : ""}${etroit ? " etroit" : ""}${passe ? " passe" : ""}" type="button" style="top:${haut}px;height:${ht}px;left:calc(${gauche}% + ${marge}px);width:calc(${w}% - ${2 * marge}px);z-index:${1 + o.col}" data-act="trajet" data-date="${o.date}" aria-label="${esc(o.n.titre + ", " + fmtPlage(o))}"><span class="ev-t">${ICON.train}${etroit ? "" : `<span>${esc(o.n.titre)}</span>`}</span>${court || etroit ? "" : `<span class="ev-m">${esc(meta)}</span>`}</button>`;
         continue;
       }
-      h += `<button class="ev c-${couleurDe(o.n)}${court ? " court" : ""}${etroit ? " etroit" : ""}${passe ? " passe" : ""}" type="button" style="top:${haut}px;height:${ht}px;left:calc(${gauche}% + 2px);width:calc(${w}% - 4px);z-index:${2 + o.col}" data-occ="${esc(o.cle)}" aria-label="${esc(o.n.titre + ", " + fmtPlage(o))}"><span class="ev-t">${esc(o.n.titre || "Sans titre")}</span>${court ? "" : `<span class="ev-m">${esc(meta)}</span>`}</button>`;
+      h += `<button class="ev c-${couleurDe(o.n)}${court ? " court" : ""}${etroit ? " etroit" : ""}${passe ? " passe" : ""}" type="button" style="top:${haut}px;height:${ht}px;left:calc(${gauche}% + ${marge}px);width:calc(${w}% - ${2 * marge}px);z-index:${2 + o.col}" data-occ="${esc(o.cle)}" aria-label="${esc(o.n.titre + ", " + fmtPlage(o))}"><span class="ev-t">${esc(o.n.titre || "Sans titre")}</span>${court ? "" : `<span class="ev-m">${esc(meta)}</span>`}</button>`;
     }
     h += `</div>`;
   }
@@ -177,7 +180,7 @@ function plMois() {
     h += `<div class="mo-row"><button class="mo-alt${ty ? " s-" + ty : ""}" type="button" data-act="semaine" data-lundi="${w}" aria-label="Semaine ${isoWeek(pd(w))} : ${ty ? SEMAINES[ty] : "type non défini"}"></button>`;
     for (let k = 0; k < 7; k++) {
       const d = addDays(w, k), os = par.get(d) || [], dehors = d.slice(0, 7) !== premier.slice(0, 7);
-      h += `<button class="mo-cell${dehors ? " out" : ""}${d === t ? " today" : ""}" type="button" data-act="pl-ouvrir-jour" data-date="${d}" aria-label="${esc(jourLong(d))}${os.length ? ", " + plural(os.length, "élément") : ""}"><span class="mo-n">${pd(d).getDate()}</span>${os.slice(0, 3).map(o => `<span class="mo-ev c-${couleurDe(o.n)}${o.tache ? " tache" : ""}">${esc(o.n.titre || "Sans titre")}</span>`).join("")}${os.length > 3 ? `<span class="mo-more">+${os.length - 3}</span>` : ""}</button>`;
+      h += `<button class="mo-cell${dehors ? " out" : ""}${d === t ? " today" : ""}${k >= 5 ? " we" : ""}" type="button" data-act="pl-ouvrir-jour" data-date="${d}" aria-label="${esc(jourLong(d))}${os.length ? ", " + plural(os.length, "élément") : ""}"><span class="mo-n">${pd(d).getDate()}</span>${os.slice(0, 3).map(o => `<span class="mo-ev c-${couleurDe(o.n)}${o.tache ? " tache" : ""}">${esc(o.n.titre || "Sans titre")}</span>`).join("")}${os.length > 3 ? `<span class="mo-more">+${os.length - 3}</span>` : ""}</button>`;
     }
     h += `</div>`;
   }
@@ -188,20 +191,31 @@ function plMois() {
   return h;
 }
 function plListe() {
-  const t = today(), fin = addDays(t, 90);
+  const t = today(), fin = addDays(t, 90), mn = nowMin();
   const retard = tachesUrgentes().filter(n => n.date < t && dansFiltre(n)).map(n => occ(n, n.date));
   const items = occPlanning(t, fin).filter(o => !(o.tache && o.n.statut === "fait"));
   if (!items.length && !retard.length) return `<div class="empty"><p><strong>Rien de prévu ces trois prochains mois.</strong></p><p class="muted">Ajoute un événement, ou demande à Claude : « ajoute mes partiels de décembre dans Planning › École ».</p><button class="btn sm" type="button" data-act="nouvel-evenement">${ICON.plus}<span>Ajouter un événement</span></button></div>`;
   let h = "";
   if (retard.length) h += `<section class="block" style="padding-top:4px"><div class="week-head late"><h2 class="eyebrow">En retard</h2><span class="eyebrow">${retard.length}</span></div><div class="ag-list">${retard.map(agRow).join("")}</div></section>`;
-  const groupes = new Map();
-  for (const o of items) { const m = mondayOf(o.date); if (!groupes.has(m)) groupes.set(m, []); groupes.get(m).push(o); }
-  const cette = mondayOf(t);
-  for (const [m, arr] of groupes) {
-    const ty = str(D.semaines[m]);
-    h += `<section class="block"><div class="week-head"><h2 class="eyebrow">Semaine ${isoWeek(pd(m))}${m === cette ? " · en cours" : ""}</h2><span class="week-type${ty ? " s-" + ty : ""}">${ty ? "<i></i>" + SEMAINES[ty] + " · " : ""}${esc(rangeLabel(m, addDays(m, 6)))}</span></div><div class="ag-list">${arr.map(agRow).join("")}</div></section>`;
+  let sem = "";
+  for (const [d, arr] of grouper(items)) {
+    const m = mondayOf(d);
+    if (m !== sem) {
+      sem = m;
+      const ty = str(D.semaines[m]);
+      h += `<div class="ag-sem"><h2 class="eyebrow">Semaine ${isoWeek(pd(m))}${m === mondayOf(t) ? " · en cours" : ""}</h2><span class="week-type${ty ? " s-" + ty : ""}">${ty ? "<i></i>" + SEMAINES[ty] + " · " : ""}${esc(rangeLabel(m, addDays(m, 6)))}</span></div>`;
+    }
+    h += `<section class="ag-jour${d === t ? " auj" : ""}"><button class="ag-jd" type="button" data-act="pl-ouvrir-jour" data-date="${d}" aria-label="${esc(jourLong(d))}"><span class="ag-wd">${esc(d === t ? "Auj." : wdCourt(d))}</span><span class="ag-dn">${pd(d).getDate()}</span></button><div class="ag-evs">${arr.map(o => ligneAgenda(o, d === t && !o.journee && o.e <= mn)).join("")}</div></section>`;
   }
   return h;
+}
+/** Une ligne de la liste : titre et horaire, puis le lieu (ou le dossier), sur le fond de la couleur de l'agenda. */
+function ligneAgenda(o, passe) {
+  const n = o.n;
+  const lieu = str(n.lieu).split(" · ").slice(0, 2).join(" · ");
+  const meta = lieu || pathLabel(n.id, false).split(" › ").slice(-2).join(" › ");
+  const quand = o.tache ? (n.heure ? fmtCourt(o.s) : "Tâche") : o.journee ? "Journée" : fmtCourt(o.s) + " – " + fmtCourt(o.e);
+  return `<button class="agv c-${couleurDe(n)}${o.tache ? " tache" : ""}${passe ? " passe" : ""}" type="button" data-occ="${esc(o.cle)}"><span class="agv-t">${o.tache ? ICON.tache : ""}<span>${esc(n.titre || "Sans titre")}</span></span><span class="agv-h">${esc(quand)}</span>${meta ? `<span class="agv-m">${esc(meta)}</span>` : ""}</button>`;
 }
 
 /* ---------- navigation dans le planning ---------- */

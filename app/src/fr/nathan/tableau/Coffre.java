@@ -27,7 +27,7 @@ import java.util.Locale;
  */
 final class Coffre {
     static final String ALIAS = "tableau-envois";
-    private static final int MAX_ENVOI = 2 * 1024 * 1024;
+    static final int MAX_ENVOI = 24 * 1024 * 1024;
 
     private Coffre() { }
 

@@ -33,3 +33,13 @@ Le dépôt et le site sont publics : rien de personnel n’y est jamais écrit e
 2. `python3 outils/envoyer.py --cle CLE_PUBLIQUE code.json` chiffre un code `tableau-changes` (RSA-OAEP SHA-256 / MGF1 SHA-1 pour une clé AES-256, AES-GCM pour le contenu) et met à jour `envois/index.json`.
 3. Pousser sur `main` : le site est republié avec `envois/`. L’appli regarde la liste à l’ouverture, ouvre l’envoi avec sa clé, montre les changements, et ils ne s’appliquent que si on le confirme.
 
+4. Fichiers (2.7) : un envoi peut contenir des PDF ou des photos (`nouveauxFichiers`, avec `chemin` vers le fichier : le script le met en base64). L’appli les range là où dit `parent`, comme un fichier choisi à la main. 12 Mo au plus par envoi.
+
+## Emploi du temps de la fac (2.7)
+
+L’appli peut suivre un calendrier iCal (le lien « iCal » du planning de l’université). Le lien se colle dans Paramètres › Emploi du temps de la fac, ou arrive dans un envoi privé (note d’id `edt-lien` dont le texte contient le lien) : il ne vit que dans le téléphone.
+
+- Android lit le calendrier (`Edt.java`, https seulement, 8 Mo au plus) ; la page le compare aux cours du tableau (`js/edt.js`).
+- Sont tenus à jour : les événements créés par la synchro (champ `edt`, identifiant du cours dans le calendrier) et ceux d’id `edt-AAAAMMJJ-HHMM`, d’aujourd’hui à la fin du calendrier. Le passé et les événements créés à la main ne bougent jamais.
+- Un cours est reconnu par son identifiant, sinon par son code d’UE et son type (CM, TD, TP) à la même heure, le même jour, puis la même semaine. Le code d’UE mène au dossier de la matière : son info ou son titre le cite, ou des cours déjà rangés dedans commencent par lui.
+- Changements appliqués : horaires, salle, nouveaux cours, cours annulés (à la corbeille). La première fois, et si plus d’un quart des cours (et plus de 3) disparaîtraient d’un coup, l’appli montre les changements avant. Sinon elle les fait, le dit sur l’accueil, et « Annuler » remet tout.

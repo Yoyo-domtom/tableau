@@ -37,6 +37,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -1214,7 +1215,7 @@ public class MainActivity extends Activity {
                     try {
                         o.put("id", id);
                         if (!MiseAJour.adresseValide(adresse)) throw new java.io.IOException("adresse");
-                        String clair = Coffre.ouvrir(MiseAJour.lireTexte(adresse));
+                        String clair = Coffre.ouvrir(MiseAJour.lireTexte(adresse, Coffre.MAX_ENVOI));
                         o.put("texte", clair);
                         o.put("ok", true);
                     } catch (Throwable e) {
@@ -1224,6 +1225,53 @@ public class MainActivity extends Activity {
                         } catch (Exception ignored) { }
                     }
                     versPage("envoi", o);
+                }
+            }).start();
+        }
+
+        /** 2.7 : range un fichier arrivé dans un envoi de Claude (base64). Renvoie sa fiche, ou {"erreur": …}. */
+        @JavascriptInterface
+        public String envoiFichier(String nom, String mime, String base64) {
+            if (verrouille) return "{\"erreur\":\"verrou\"}";
+            File src = null;
+            try {
+                byte[] b = android.util.Base64.decode(base64 == null ? "" : base64, android.util.Base64.DEFAULT);
+                if (b.length == 0 || b.length > Coffre.MAX_ENVOI) throw new java.io.IOException("taille");
+                src = new File(Fichiers.dossierTmp(MainActivity.this), Fichiers.nouvelId() + ".src");
+                FileOutputStream out = new FileOutputStream(src);
+                try {
+                    out.write(b);
+                } finally {
+                    out.close();
+                }
+                String n = nom == null || nom.trim().length() == 0 ? "Fichier" : nom.trim();
+                String m = mime == null || mime.trim().length() == 0 ? Fichiers.mimeDe(n) : mime.trim();
+                return Fichiers.traiter(MainActivity.this, src, m, n).toString();
+            } catch (Throwable e) {
+                return "{\"erreur\":\"illisible\"}";
+            } finally {
+                if (src != null && src.exists()) src.delete();
+            }
+        }
+
+        /** 2.7 : lit le calendrier iCal de l'emploi du temps ; réponse dans Native.recevoir("edt", {ok, texte | erreur}). */
+        @JavascriptInterface
+        public void edtLire(final String adresse) {
+            if (verrouille) return;
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    JSONObject o = new JSONObject();
+                    try {
+                        o.put("texte", Edt.lire(adresse));
+                        o.put("ok", true);
+                    } catch (Throwable e) {
+                        try {
+                            o.put("ok", false);
+                            o.put("erreur", Edt.raison(e));
+                        } catch (Exception ignored) { }
+                    }
+                    versPage("edt", o);
                 }
             }).start();
         }

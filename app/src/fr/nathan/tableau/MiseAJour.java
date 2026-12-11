@@ -69,6 +69,11 @@ final class MiseAJour {
 
     /** Lit le fichier version.json du site (court). */
     static String lireTexte(String adresse) throws IOException {
+        return lireTexte(adresse, MAX_JSON);
+    }
+
+    /** Lit un texte du site, jusqu'à max octets (2.7 : un envoi privé peut contenir des PDF). */
+    static String lireTexte(String adresse, int max) throws IOException {
         String u = adresse + (adresse.indexOf('?') >= 0 ? "&" : "?") + "t=" + System.currentTimeMillis();
         HttpURLConnection c = ouvrir(u);
         try {
@@ -81,7 +86,7 @@ final class MiseAJour {
                 int n, total = 0;
                 while ((n = in.read(b)) > 0) {
                     total += n;
-                    if (total > MAX_JSON) throw new IOException("trop gros");
+                    if (total > max) throw new IOException("trop gros");
                     out.write(b, 0, n);
                 }
                 return out.toString("UTF-8");

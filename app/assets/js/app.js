@@ -530,6 +530,7 @@ window.Native = {
       else if (type === "cle") recevoirCle(d);
       else if (type === "envois") recevoirEnvois(d);
       else if (type === "envoi") recevoirEnvoi(d);
+      else if (type === "edt") recevoirEdt(d);
       else if (type === "fichiers") recevoirFichiers(d);
       else if (type === "partage") recevoirPartage(d);
       else if (type === "sauvegarde") {
@@ -656,6 +657,14 @@ document.addEventListener("click", e => {
     case "relier-claude": relierClaude(); break;
     case "relier-plus-tard": D.config.relierPlusTard = maintenantIso(); sauver("D’accord, je te le reproposerai dans quelques jours"); break;
     case "envoi-refuser": armOr(t, () => refuserEnvoi(id)); break;
+    case "edt-appliquer": if (EDT.propose) appliquerEdt(EDT.propose, false); else fermerFeuille(); break;
+    case "edt-voir": feuilleEdt(); break;
+    case "edt-vu": majReglagesEdt({aVoir: []}); sauver(); break;
+    case "edt-planning": majReglagesEdt({aVoir: []}); ecrire(); PL.jour = today(); PL.defiler = true; allerOnglet("planning"); break;
+    case "edt-coller": collerLienEdt(); break;
+    case "edt-saisir": feuilleLienEdt(); break;
+    case "edt-verifier": verifierEdt(true); break;
+    case "edt-delier": armOr(t, delierEdt); break;
     case "pl-prec": plDeplacer(-1); break;
     case "pl-suiv": plDeplacer(1); break;
     case "pl-vue": plVue(t.dataset.v); break;
@@ -756,6 +765,7 @@ document.addEventListener("change", e => {
   } else if (id === "r-prenom") { D.config.prenom = el.value.trim(); natif("verrouReglages", JSON.stringify({prenom: D.config.prenom})); sauver("Prénom enregistré"); }
   else if (id === "r-bio") { natif("verrouReglages", JSON.stringify({bio: el.checked})); toast(el.checked ? "Empreinte ou visage à l’ouverture" : "Seulement le code à l’ouverture"); }
   else if (id === "r-delai") { natif("verrouReglages", JSON.stringify({delai: Number(el.value) || 0})); toast("Enregistré"); }
+  else if (id === "r-edt-auto") { majReglagesEdt({auto: el.checked}); sauver(el.checked ? "L’emploi du temps sera vérifié à chaque ouverture" : "Plus de vérification automatique de l’emploi du temps"); }
   else if (id === "r-envois-auto") { const c = reglagesEnvois(); c.auto = el.checked; enregistrerEnvois(c); toast(el.checked ? "L’appli regardera s’il y a un envoi" : "Plus de vérification des envois"); }
   else if (id === "t-pour") majLienTache();
   else if (id === "t-date") { choisirDateTache(el.value); if (ST.edit) ST.edit.dateTouchee = true; }
@@ -793,6 +803,7 @@ document.addEventListener("submit", e => {
   else if (id === "rem-form") ajouterRemarque();
   else if (id === "imp-form") verifierCode();
   else if (id === "f-rythme") remplirRythme();
+  else if (id === "f-edt-lien") enregistrerLienEdt(($("#edt-lien") || {}).value);
   else if (id === "f-revision") enregistrerRevision();
   else if (id === "f-plan") enregistrerPlan();
   else if (id === "f-tache") enregistrerTache();
@@ -947,6 +958,7 @@ document.addEventListener("visibilitychange", () => {
   reprendreMaj();
   verifierMajAuto();
   verifierEnvoisAuto();
+  verifierEdtAuto();
 });
 
 /* ---------- démarrage ---------- */
@@ -969,6 +981,7 @@ function demarrer() {
   programmerRappels();
   setTimeout(verifierMajAuto, 2500);
   setTimeout(verifierEnvoisAuto, 4000);
+  setTimeout(verifierEdtAuto, 5500);
   if (verrouPossible() && etatVerrou().actif) natif("verrouReglages", JSON.stringify({prenom: str(D.config.prenom)}));
   if (pack && pack.ajouts) {
     const avant = pack.avant, ids = pack.ids;
