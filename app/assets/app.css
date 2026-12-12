@@ -521,6 +521,7 @@ html[data-main="droite"] .sheet-actions{flex-direction:row-reverse}
 .wk-day.we .sd-n,.wk-day.we .sd-wd{color:var(--ink-3)}
 .wk-day.today .sd-wd{color:var(--copper)}
 .wk-day.today .sd-n{background:var(--copper);color:var(--copper-on);box-shadow:0 3px 10px rgba(173,82,24,.3)}
+.wk-day.ferie:not(.today) .sd-n,.wk-day.ferie .sd-wd{color:var(--late)}
 /* grille horaire */
 .tg{display:grid;grid-template-columns:38px minmax(0,1fr);margin-top:4px;padding-top:8px}
 .tg-hours{position:relative;height:calc(var(--hh) * var(--rows))}
@@ -575,6 +576,8 @@ html.crea .ev{opacity:.55}
 .mo-cell.out .mo-ev{opacity:.5}
 .mo-n{display:grid;place-items:center;align-self:center;width:24px;height:24px;margin-bottom:1px;border-radius:50%;font:650 12.5px/1 var(--f-body);font-variant-numeric:tabular-nums;color:var(--ink)}
 .mo-cell.today .mo-n{background:var(--copper);color:var(--copper-on)}
+.mo-cell.ferie:not(.today) .mo-n{color:var(--late)}
+.mo-ferie{display:block;margin:-1px 0 1px;font:700 8.5px/1.1 var(--f-display);font-stretch:70%;letter-spacing:.02em;color:var(--late);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mo-ev{display:block;padding:2px 3px 2px 5px;border-radius:4px;background:var(--ct,var(--cw));box-shadow:inset 2px 0 0 var(--c);font:650 10.5px/1.25 var(--f-display);font-stretch:68%;color:var(--cd,var(--ink));white-space:nowrap;overflow:hidden;text-overflow:clip}
 .mo-ev.tache{background:none;box-shadow:inset 0 0 0 1px var(--c)}
 .mo-more{font:700 10px/1.2 var(--f-body);color:var(--ink-3);padding-left:3px}

@@ -88,10 +88,10 @@ function plJour() {
   return h;
 }
 function d2Label(j) {
-  const t = today();
-  if (j === t) return " · aujourd’hui";
-  if (j === addDays(t, 1)) return " · demain";
-  return "";
+  const t = today(), f = ferie(j) ? " · " + ferie(j) + " (férié)" : "";
+  if (j === t) return " · aujourd’hui" + f;
+  if (j === addDays(t, 1)) return " · demain" + f;
+  return f;
 }
 function plSemaine() {
   const l = mondayOf(PL.jour);
@@ -102,7 +102,7 @@ function plSemaine() {
   if (we === "non" || (we === "auto" && !reel(jours[5]) && !reel(jours[6]))) jours = jours.slice(0, 5);
   const t = today();
   let h = sousTitreSemaine(l);
-  h += `<div class="wk-head" style="--n:${jours.length}"><span></span>${jours.map(d => `<button class="wk-day${d === t ? " today" : ""}${isoDow(d) >= 6 ? " we" : ""}" type="button" data-act="pl-ouvrir-jour" data-date="${d}" aria-label="${esc(jourLong(d))}"><span class="sd-wd">${esc(wdCourt(d))}</span><span class="sd-n">${pd(d).getDate()}</span></button>`).join("")}</div>`;
+  h += `<div class="wk-head" style="--n:${jours.length}"><span></span>${jours.map(d => `<button class="wk-day${d === t ? " today" : ""}${isoDow(d) >= 6 ? " we" : ""}${ferie(d) ? " ferie" : ""}" type="button" data-act="pl-ouvrir-jour" data-date="${d}" aria-label="${esc(jourLong(d))}"><span class="sd-wd">${esc(wdCourt(d))}</span><span class="sd-n">${pd(d).getDate()}</span></button>`).join("")}</div>`;
   h += rangJournee(jours, par, true);
   h += astuceGrille();
   h += grille(jours, par, 46);
@@ -180,7 +180,7 @@ function plMois() {
     h += `<div class="mo-row"><button class="mo-alt${ty ? " s-" + ty : ""}" type="button" data-act="semaine" data-lundi="${w}" aria-label="Semaine ${isoWeek(pd(w))} : ${ty ? SEMAINES[ty] : "type non défini"}"></button>`;
     for (let k = 0; k < 7; k++) {
       const d = addDays(w, k), os = par.get(d) || [], dehors = d.slice(0, 7) !== premier.slice(0, 7);
-      h += `<button class="mo-cell${dehors ? " out" : ""}${d === t ? " today" : ""}${k >= 5 ? " we" : ""}" type="button" data-act="pl-ouvrir-jour" data-date="${d}" aria-label="${esc(jourLong(d))}${os.length ? ", " + plural(os.length, "élément") : ""}"><span class="mo-n">${pd(d).getDate()}</span>${os.slice(0, 3).map(o => `<span class="mo-ev c-${couleurDe(o.n)}${o.tache ? " tache" : ""}">${esc(o.n.titre || "Sans titre")}</span>`).join("")}${os.length > 3 ? `<span class="mo-more">+${os.length - 3}</span>` : ""}</button>`;
+      h += `<button class="mo-cell${dehors ? " out" : ""}${d === t ? " today" : ""}${k >= 5 || ferie(d) ? " we" : ""}${ferie(d) ? " ferie" : ""}" type="button" data-act="pl-ouvrir-jour" data-date="${d}" aria-label="${esc(jourLong(d))}${ferie(d) ? ", " + esc(ferie(d)) + ", férié" : ""}${os.length ? ", " + plural(os.length, "élément") : ""}"><span class="mo-n">${pd(d).getDate()}</span>${ferie(d) ? `<span class="mo-ferie">${esc(ferie(d))}</span>` : ""}${os.slice(0, 3).map(o => `<span class="mo-ev c-${couleurDe(o.n)}${o.tache ? " tache" : ""}">${esc(o.n.titre || "Sans titre")}</span>`).join("")}${os.length > 3 ? `<span class="mo-more">+${os.length - 3}</span>` : ""}</button>`;
     }
     h += `</div>`;
   }

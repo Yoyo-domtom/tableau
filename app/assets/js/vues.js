@@ -15,8 +15,10 @@ function labelRoute(r) {
 }
 
 /* ---------- morceaux communs ---------- */
-const VERSION_NOUVEAUTES = "2.7";
+const VERSION_NOUVEAUTES = "2.8";
 const NOUVEAUTES = [
+  "Tes horaires de travail sont dans le planning (Planning › Entreprise). Un créneau de travail s’efface tout seul quand un cours tombe en même temps, et les jours fériés.",
+  "Les jours fériés sont marqués dans le planning.",
   "Ton emploi du temps de la fac se met à jour tout seul : colle le lien iCal de l’ENT dans Paramètres (ou envoie-le à Claude). À chaque ouverture, l’appli corrige les cours déplacés, les changements de salle et les cours annulés, et te dit ce qui a changé.",
   "Nouveau planning : couleurs plus franches, cartes plus lisibles, l’heure qu’il est sur la grille, un mois plus clair et une liste jour par jour.",
   "Claude peut maintenant t’envoyer des PDF (programmes, discours…) : ils arrivent rangés au bon endroit, avec « Mettre à jour » comme le reste."
@@ -501,6 +503,9 @@ function vueAide() {
   <li>Dans l’ENT : vignette « Plateforme ROSE », puis « PROSE - Abonnement iCal à mon emploi du temps » : copie le lien. Colle-le dans Paramètres › Emploi du temps de la fac, ou envoie-le à Claude dans le chat. Si la fac change ses liens, il suffit de recoller le nouveau.</li>
   <li>À chaque ouverture (au plus toutes les 3 heures), l’appli lit ce calendrier et met tes cours à jour : horaires, salles, nouveaux cours, cours annulés (ils vont à la corbeille). Une carte sur l’accueil dit ce qui a changé, et « Annuler » remet tout.</li>
   <li>La première fois, ou si beaucoup de cours disparaissaient d’un coup, elle te montre les changements avant de les faire. Le passé n’est jamais modifié, et le lien reste dans ton téléphone.</li></ul>
+  <h3>Travail</h3><ul>
+  <li>Les créneaux de Planning › Entreprise s’affichent les semaines en entreprise (et celles dont le type n’est pas encore rempli dans Paramètres › Rythme d’alternance).</li>
+  <li>Quand un cours, un examen ou un oral tombe pendant un créneau de travail, le créneau s’efface ce jour-là. Pareil les jours fériés, marqués dans le planning.</li></ul>
   <h3>À faire</h3><ul>
   <li>L’onglet À faire range tes tâches par jour : en retard, aujourd’hui, demain, les jours suivants, plus tard et sans date. Touche le rond pour cocher, « Faites » en bas pour revoir ce qui est coché.</li>
   <li>Une tâche peut être pour un cours ou un contrôle : elle s’affiche sur sa page, et la liste dit pour quoi elle est.</li>

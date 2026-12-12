@@ -44,3 +44,8 @@ L’appli peut suivre un calendrier iCal (le lien « iCal » du planning de l’
 - Un cours est reconnu par son identifiant, sinon par son code d’UE et son type (CM, TD, TP) à la même heure, le même jour, puis la même semaine. Le code d’UE mène au dossier de la matière : son info ou son titre le cite, ou des cours déjà rangés dedans commencent par lui.
 - Changements appliqués : horaires, salle, nouveaux cours, cours annulés (à la corbeille). La première fois, et si plus d’un quart des cours (et plus de 3) disparaîtraient d’un coup, l’appli montre les changements avant. Sinon elle les fait, le dit sur l’accueil, et « Annuler » remet tout.
 - Format reconnu (2.7.1) : celui d’ADE/PROSE (titre = code d’UE, nom du cours ou les deux ; description avec le type, la salle, le chemin « Ville / Campus / Bâtiment / Étage », l’enseignant en capitales et les groupes). Si le code d’UE manque, la matière est retrouvée par son nom. L’export envoyé à Claude contient un exemple brut du prochain cours (`edt.exemple`) pour vérifier le format.
+
+## Travail et jours fériés (2.8)
+
+- Un créneau de travail est un événement à heure fixe d’un agenda Planning › Entreprise (ou Travail, Alternance, Stage). Il ne s’affiche pas les jours fériés (France métropolitaine, Pâques calculé) ni quand un cours, un examen ou un oral (Master › Cours ou Oraux, agendas École…) le chevauche ce jour-là : utile pour les semaines mixtes. Le filtre est dans `occurrences()`, donc le planning, l’accueil, les trajets et les rappels le suivent.
+- Les jours fériés sont marqués dans le planning (titre du jour, en-tête de la semaine, case du mois).

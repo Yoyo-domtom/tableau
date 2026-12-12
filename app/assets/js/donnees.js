@@ -291,8 +291,29 @@ const cmpOcc = (x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0)
   || (x.journee !== y.journee ? (x.journee ? -1 : 1) : 0)
   || x.s - y.s || x.n.titre.localeCompare(y.n.titre, "fr");
 const typeSemaine = d => str(D.semaines[mondayOf(d)]);
+/* 2.8 : jours fériés (France métropolitaine), pour ne pas afficher le travail ces jours-là. */
+const FERIES = new Map();
+function feries(an) {
+  if (FERIES.has(an)) return FERIES.get(an);
+  // Dimanche de Pâques (algorithme de Meeus/Jones/Butcher)
+  const a = an % 19, b = Math.floor(an / 100), c = an % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const n = h + l - 7 * m + 114, paques = isoDay(new Date(an, Math.floor(n / 31) - 1, (n % 31) + 1));
+  const s = new Map([[an + "-01-01", "Jour de l’an"], [addDays(paques, 1), "Lundi de Pâques"], [an + "-05-01", "Fête du Travail"], [an + "-05-08", "8 mai 1945"],
+    [addDays(paques, 39), "Ascension"], [addDays(paques, 50), "Lundi de Pentecôte"], [an + "-07-14", "Fête nationale"], [an + "-08-15", "Assomption"],
+    [an + "-11-01", "Toussaint"], [an + "-11-11", "Armistice"], [an + "-12-25", "Noël"]]);
+  FERIES.set(an, s);
+  return s;
+}
+const ferie = d => (DATE_RE.test(str(d)) ? feries(Number(d.slice(0, 4))).get(d) || "" : "");
+/** Créneau de travail : événement à heure fixe d'un agenda Planning › Entreprise (ou Travail, Alternance, Stage). */
+function estTravail(n) {
+  if (!n || n.type !== "evenement" || !n.heure) return false;
+  const c = chain(n.id), ag = agendaDe(n);
+  return !!ag && !!c[0] && norm(c[0].titre) === "planning" && /^(entreprise|travail|alternance|stage)\b/.test(norm(ag.titre).trim());
+}
 function etendre(n, de, a, out) {
-  const r = n.repete, debut = n.date;
+  const r = n.repete, debut = n.date, travail = estTravail(n);
   const fin = r.jusqua && r.jusqua < a ? r.jusqua : a;
   if (fin < debut || fin < de) return;
   const sauf = new Set(r.sauf);
@@ -305,6 +326,7 @@ function etendre(n, de, a, out) {
     else if (r.freq === "semaine") ok = jours.includes(isoDow(d)) && Math.round(diffDays(lundi0, mondayOf(d)) / 7) % r.intervalle === 0;
     else ok = pd(d).getDate() === jourMois && monthsBetween(debut, d) % r.intervalle === 0;
     if (ok && r.semaines) { const t = typeSemaine(d); if (t && t !== r.semaines) ok = false; }
+    if (ok && travail && ferie(d)) ok = false;
     if (ok) out.push(occ(n, d));
   }
 }
@@ -322,7 +344,28 @@ function occurrences(de, a, seul) {
       } else if (n.date >= de && n.date <= a) out.push(occ(n, n.date));
     } else if (n.type === "tache" && n.date >= de && n.date <= a) out.push(occ(n, n.date));
   }
-  return out.sort(cmpOcc);
+  out.sort(cmpOcc);
+  if (typeof estScolaire !== "function") return out;
+  if (seul) {
+    if (!estTravail(S.N.get(seul))) return out;
+    const gardees = new Set(occurrences(de, a).filter(o => o.n.id === seul).map(o => o.cle));
+    return out.filter(o => gardees.has(o.cle));
+  }
+  return sansTravailPendantCours(out);
+}
+/** 2.8 : un créneau de travail s'efface quand un cours, un examen ou un oral tombe en même temps (semaines mixtes). */
+function sansTravailPendantCours(out) {
+  const parJour = new Map();
+  for (const o of out) {
+    if (o.journee || o.n.type !== "evenement" || estRevision(o.n) || !estScolaire(o.n)) continue;
+    if (!parJour.has(o.date)) parJour.set(o.date, []);
+    parJour.get(o.date).push(o);
+  }
+  if (!parJour.size) return out;
+  return out.filter(o => {
+    const cours = parJour.get(o.date);
+    return !cours || o.journee || !estTravail(o.n) || !cours.some(c => c.s < o.e && o.s < c.e);
+  });
 }
 function prochaineDate(n) {
   if (n.type !== "evenement" || !n.date) return n.date;
