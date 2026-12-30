@@ -265,6 +265,7 @@ function texteEcheance(p) {
 const texteValiderPrep = () => { const k = ST.prep.choix.length; return k ? "Ajouter " + plural(k, "séance") : "Choisis un jour"; };
 function corpsPreparer(n) {
   const p = ST.prep, t = today();
+  const durees = DUREES_PREP.some(d => d[0] === p.duree) ? DUREES_PREP : DUREES_PREP.concat([[p.duree, fmtDureeMin(p.duree)]]).sort((a, b) => a[0] - b[0]);
   let h = "";
   if (!p.fixe) {
     // Toutes pour le même rendez-vous régulier : les dates suffisent, son nom est dit une fois.
@@ -275,7 +276,7 @@ function corpsPreparer(n) {
       <label class="pr-autre"><span>Autre date</span><input type="date" id="pr-date" min="${t}" value="${autre ? p.date : ""}"></label></fieldset>`;
   }
   h += `<fieldset class="field"><legend class="lbl">En combien de fois ?</legend><div class="seg seg6">${[1, 2, 3, 4, 5, 6].map(k => `<label><input type="radio" name="pr-fois" value="${k}"${k === p.choix.length ? " checked" : ""}><span>${k}</span></label>`).join("")}</div></fieldset>`;
-  h += `<fieldset class="field"><legend class="lbl">Combien de temps à chaque fois ?</legend><div class="seg seg5">${(DUREES_PREP.some(d => d[0] === p.duree) ? DUREES_PREP : DUREES_PREP.concat([[p.duree, fmtDureeMin(p.duree)]]).slice(-5)).map(([m, l]) => `<label><input type="radio" name="pr-duree" value="${m}"${m === p.duree ? " checked" : ""}><span>${l}</span></label>`).join("")}</div></fieldset>`;
+  h += `<fieldset class="field"><legend class="lbl">Combien de temps à chaque fois ?</legend><div class="seg seg5"${durees.length > 5 ? ' style="grid-template-columns:repeat(6,minmax(0,1fr))"' : ""}>${durees.map(([m, l]) => `<label><input type="radio" name="pr-duree" value="${m}"${m === p.duree ? " checked" : ""}><span>${l}</span></label>`).join("")}</div></fieldset>`;
   h += `<fieldset class="field"><legend class="lbl">Quels jours ?</legend><div class="t-jours">${joursPossibles(p).map(({d, c}) => {
     const pris = p.deja.has(d), on = p.choix.some(x => x.date === d);
     return `<label class="t-jour${isoDow(d) >= 6 ? " we" : ""}"><input type="checkbox" name="pr-jour" value="${d}"${on ? " checked" : ""}${pris ? " disabled" : ""}><span><b>${esc(d === t ? "Auj." : wdCourt(d))}</b><i>${pd(d).getDate()}</i><small>${pris ? "déjà" : c ? esc(fmtCourt(c.s)) : "plein"}</small></span></label>`;

@@ -89,8 +89,8 @@ function cleanRappel(v) {
     {fois, duree en minutes, pour: id d'un rendez-vous régulier (ses prochaines dates sont proposées comme échéance)}. */
 function cleanPreparer(v) {
   if (!v) return null;
-  const o = typeof v === "object" ? v : {};
-  return {fois: entreOuNul(o.fois, 1, 6) || 0, duree: entreOuNul(o.duree, 10, 240) || 0, pour: ID_RE.test(str(o.pour)) ? o.pour : ""};
+  const o = typeof v === "object" ? v : {}, positif = (x, a, b) => (num(x) > 0 ? entreOuNul(x, a, b) : 0); // 0 : pas de valeur proposée
+  return {fois: positif(o.fois, 1, 6), duree: positif(o.duree, 10, 240), pour: ID_RE.test(str(o.pour)) ? o.pour : ""};
 }
 function cleanNode(id, v) {
   return {
