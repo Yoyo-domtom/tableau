@@ -171,22 +171,28 @@ function sujetsAOrganiser() {
   }
   return res.sort((a, b) => (a.d || "0").localeCompare(b.d || "0") || a.n.titre.localeCompare(b.n.titre, "fr"));
 }
+/** Une tâche que Claude vient d'ajouter sans date (10 jours) : l'accueil demande quand, sinon elle se perdrait dans « Sans date ». */
+function tachesAPlacer(vus) {
+  const deja = propositionsFaites(), limite = Date.now() - 10 * 86400e3;
+  return tachesVisibles().filter(n => !n.date && n.statut !== "fait" && !n.lie && !n.preparer && n.majPar === "claude" && Date.parse(n.cree) > limite && !deja[n.id] && !vus.has(n.id))
+    .sort((a, b) => b.cree.localeCompare(a.cree)).map(n => ({n, d: "", k: "date"}));
+}
 function aOrganiser() {
   const l = sujetsAOrganiser(), vus = new Set(l.map(x => x.n.id));
   if (proposer()) {
     for (const x of controlesAPreparer()) if (!x.prepare && !vus.has(x.n.id)) { vus.add(x.n.id); l.push({n: x.n, d: x.d, k: "controle"}); }
     for (const x of propositionsEnAttente()) if (x.k === "cours" && !vus.has(x.n.id)) l.push({n: x.n, d: x.d, k: "cours"});
   }
-  return l;
+  return l.filter(x => x.k !== "cours").concat(tachesAPlacer(vus), l.filter(x => x.k === "cours"));
 }
 function blocOrganiser(max = 99) {
   const l = aOrganiser();
   if (!l.length) return "";
   const t = today();
   const lignes = l.slice(0, max).map(x => {
-    const quoi = x.k === "cours" ? "Pas encore de révision · le " + JOURS_NOM[isoDow(x.d) - 1]
+    const quoi = x.k === "date" ? "Pas encore de date" : x.k === "cours" ? "Pas encore de révision · le " + JOURS_NOM[isoDow(x.d) - 1]
       : x.d ? cap(relDay(x.d)) + (x.d > addDays(t, 1) ? " · J-" + diffDays(t, x.d) : "") : "Pour quand ? En combien de fois ?";
-    return `<div class="prop-row"><span class="prop-dot c-${couleurDe(x.n)}" aria-hidden="true"></span><button class="g-lien" type="button" data-go="n:${esc(x.n.id)}"><span class="row-main"><span class="row-title">${esc(x.n.titre)}</span><span class="row-meta">${esc(quoi)}</span></span></button><button class="btn sm${x.k === "cours" ? "" : " primary"}" type="button" data-act="${x.k === "cours" ? "prop-revision" : "preparer"}" data-id="${esc(x.n.id)}">${x.k === "cours" ? "Caler" : "Organiser"}</button><button class="icon-btn sm" type="button" data-act="prop-ignorer" data-id="${esc(x.n.id)}" aria-label="Ne plus proposer">${ICON.x}</button></div>`;
+    return `<div class="prop-row"><span class="prop-dot c-${couleurDe(x.n)}" aria-hidden="true"></span><button class="g-lien" type="button" data-go="n:${esc(x.n.id)}"><span class="row-main"><span class="row-title">${esc(x.n.titre)}</span><span class="row-meta">${esc(quoi)}</span></span></button><button class="btn sm${x.k === "cours" || x.k === "date" ? "" : " primary"}" type="button" data-act="${{cours: "prop-revision", date: "t-quand"}[x.k] || "preparer"}" data-id="${esc(x.n.id)}">${{cours: "Caler", date: "Quand ?"}[x.k] || "Organiser"}</button><button class="icon-btn sm" type="button" data-act="prop-ignorer" data-id="${esc(x.n.id)}" aria-label="Ne plus proposer">${ICON.x}</button></div>`;
   }).join("");
   const reste = l.length - Math.min(max, l.length);
   return `<section class="block g-orga"><div class="block-head"><h2 class="eyebrow">À organiser · ${l.length}</h2>${reste ? `<button class="link" type="button" data-tab-go="taches">Tout voir</button>` : ""}</div><div class="card prop-card">${lignes}</div></section>`;

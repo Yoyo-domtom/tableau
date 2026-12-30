@@ -108,4 +108,10 @@ v("liste restée ouverte",t.js("() => document.querySelector('[data-act=\"t-list
 t.capture("taches-listes",True)
 t.taper('[data-act="t-filtre"][data-v="faites"]'); v("faites",t.js("() => document.querySelector('#t-body').textContent.includes('Commander le badge')"))
 fin(t,"à faire")
+
+# une tâche de Claude sans date : l'accueil demande quand
+t=Tel(tableau(),site={**vide,"envois/index.json":index(A),f"envois/{A}.json":code([dict(id="tq",parent="administratif",type="tache",titre="Renvoyer le dossier",statut="a-faire")])}); t.attendre(1700)
+v("à placer sur l'accueil","Renvoyer le dossier" in t.js("() => document.querySelector('.g-orga').textContent") and t.js("() => aOrganiser().filter(x => x.k === 'date').length")==1,t.js("() => aOrganiser().map(x => [x.k, x.n.titre])"))
+t.taper('.g-orga [data-act="t-quand"]'); t.taper('[data-act="q-choix"]:has-text("Demain")'); t.attendre(300)
+v("placée demain",t.js("() => [D.nodes.tq.date, aOrganiser().filter(x => x.k === 'date').length]")==["2026-12-31",0]); fin(t,"à placer")
 print(ok,"ok",ko,"ko")
