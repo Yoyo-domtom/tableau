@@ -19,6 +19,16 @@ final class Stockage {
 
     static File secours(Context c) { return new File(c.getFilesDir(), "tableau.bak.json"); }
 
+    /** 3.0 : copie du tableau faite juste avant de changer de page. */
+    static File avantMaj(Context c) { return new File(c.getFilesDir(), "tableau.avant-maj.json"); }
+
+    static void copierAvantMaj(Context c) {
+        synchronized (VERROU) {
+            String s = lire(principal(c));
+            if (jsonValide(s)) ecrireAtomique(avantMaj(c), s, null);
+        }
+    }
+
     static String lire(File f) {
         if (f == null || !f.exists()) return null;
         FileInputStream in = null;

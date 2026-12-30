@@ -15,16 +15,16 @@ function labelRoute(r) {
 }
 
 /* ---------- morceaux communs ---------- */
-const VERSION_NOUVEAUTES = "2.8";
+const VERSION_NOUVEAUTES = "3.0";
+const NOUVEAUTES_COURT = "La page de garde, les sujets à préparer en plusieurs fois, et Actualiser pour tout mettre à jour d’un geste.";
 const NOUVEAUTES = [
-  "Tes horaires de travail sont dans le planning (Planning › Entreprise). Un créneau de travail s’efface tout seul quand un cours tombe en même temps, et les jours fériés.",
-  "Les jours fériés sont marqués dans le planning.",
-  "Ton emploi du temps de la fac se met à jour tout seul : colle le lien iCal de l’ENT dans Paramètres (ou envoie-le à Claude). À chaque ouverture, l’appli corrige les cours déplacés, les changements de salle et les cours annulés, et te dit ce qui a changé.",
-  "Nouveau planning : couleurs plus franches, cartes plus lisibles, l’heure qu’il est sur la grille, un mois plus clair et une liste jour par jour.",
-  "Claude peut maintenant t’envoyer des PDF (programmes, discours…) : ils arrivent rangés au bon endroit, avec « Mettre à jour » comme le reste."
+  "Une page de garde : ce que tu as à faire aujourd’hui, ce soir, dans la semaine et dans le mois. Tout ce qui se coche est aussi dans l’onglet À faire, rangé pareil.",
+  "Un sujet à préparer ? L’appli te demande en combien de fois et quels jours, puis met chaque séance dans ton planning et dans ta liste.",
+  "Actualiser : tire la page vers le bas, ou touche le bouton rond à côté de la recherche. Les petites infos envoyées par Claude s’ajoutent toutes seules, et tu peux annuler.",
+  "Les prochaines versions s’installent en un seul bouton, sans repasser par l’installateur d’Android."
 ];
 function carteNouveautes() {
-  return `<div class="block"><div class="notice chaud"><p class="notice-title">Nouveau dans le Tableau</p><ul class="nouv">${NOUVEAUTES.map(x => `<li>${esc(x)}</li>`).join("")}</ul><div class="btn-row"><button class="btn sm primary" type="button" data-act="nouveautes-ok">C’est noté</button><button class="btn sm" type="button" data-act="nouveautes-voir">Voir le mode d’emploi</button></div></div></div>`;
+  return `<div class="block"><div class="notice chaud"><p class="notice-title">Nouveau dans la ${esc(VERSION_NOUVEAUTES)}</p><p>${esc(NOUVEAUTES_COURT)}</p><div class="btn-row"><button class="btn sm primary" type="button" data-act="nouveautes-ok">C’est noté</button><button class="btn sm" type="button" data-act="nouveautes-revoir">Voir le détail</button></div></div></div>`;
 }
 /** Une astuce ne s'affiche que tant qu'elle n'a pas été vue (Paramètres › Revoir les astuces). */
 const astuceVue = cle => !!(D.config.vu && D.config.vu[cle]);
@@ -81,7 +81,7 @@ function metaOf(n) {
     if (f) parts.push(plural(f, "fichier"));
     if (!parts.length) parts.push("Vide");
   } else if (n.type === "tache") {
-    parts.push(n.date ? "Pour " + esc(relDay(n.date)) : "Sans échéance");
+    parts.push(n.date ? "Pour " + esc(relDay(n.date)) + (n.heure ? " · " + esc(fmtHeure(n.heure)) : "") : "Sans échéance");
     const l = lienDe(n);
     if (l) parts.push(esc(libelleLien(l)));
   } else if (n.type === "evenement") {
@@ -153,10 +153,10 @@ function blocFichiers(id, titre = "Fichiers") {
   return `<section class="fichiers-bloc"><div class="block-head"><h2 class="eyebrow">${esc(titre)} · ${fs.length}</h2></div><div class="fgrid">${fs.map(f => tuile(f)).join("")}</div>${boutons}</section>`;
 }
 
-/* ---------- accueil : le planning en haut, les sections en dessous ; recherche et + en bas (voir majDock) ---------- */
+/* ---------- accueil : la page de garde (garde.js), puis les sections ; recherche, actualiser et + en bas (voir majDock) ---------- */
 function vueAccueil() {
-  const prenom = str(D.config.prenom).trim();
-  return `<header class="home-head"><div class="home-top"><p class="eyebrow">${esc(dateLine())}</p><button class="icon-btn" type="button" data-go="reglages" aria-label="Paramètres">${ICON.reglages}</button></div><h1 class="h1">${prenom ? "Salut " + esc(prenom) : "Salut"}</h1>${chipSemaine(mondayOf(today()))}</header>
+  const prenom = str(D.config.prenom).trim(), h = new Date().getHours(), salut = h >= 18 || h < 5 ? "Bonsoir" : "Bonjour";
+  return `<header class="home-head"><div class="home-top"><p class="eyebrow">${esc(dateLine())}</p><button class="icon-btn" type="button" data-go="reglages" aria-label="Paramètres">${ICON.reglages}</button></div><h1 class="h1">${salut}${prenom ? " " + esc(prenom) : ""}</h1><div class="home-etat">${chipSemaine(mondayOf(today()))}<span class="actu-etat" id="actu-etat" role="status">${esc(etatActu())}</span></div></header>
   <div id="home-body">${corpsAccueil()}</div>`;
 }
 function corpsAccueil() {
@@ -166,45 +166,20 @@ function corpsAccueil() {
   if (S.erreurChargement) h += `<div class="block"><div class="notice"><p class="notice-title">Ton tableau n’a pas pu être relu</p><p class="muted">La structure de départ est affichée. Restaure ta dernière sauvegarde depuis Paramètres, ou recolle le dernier message envoyé à Claude dans l’onglet Claude.</p></div></div>`;
   h += carteMaj();
   h += carteEnvois();
+  h += carteJournal();
   h += carteEdt();
   h += carteRelier();
   if (str(D.config.nouveautesVues) !== VERSION_NOUVEAUTES) h += carteNouveautes();
-  h += zonePlanning();
-  h += blocPropositions();
+  h += pageDeGarde();
   const ep = [...S.vis].map(id => S.N.get(id)).filter(n => n.epingle).sort((a, b) => a.titre.localeCompare(b.titre, "fr"));
   if (ep.length) h += `<section class="block"><div class="block-head"><h2 class="eyebrow">Épinglés</h2></div><div class="list carte-liste">${ep.map(n => rowHTML(n, {path: true, pin: false})).join("")}</div></section>`;
   h += zoneSections();
-  const fresh = [...S.vis].map(id => S.N.get(id)).filter(isFresh).sort((a, b) => b.maj.localeCompare(a.maj));
-  if (fresh.length) {
-    const tout = !!ST.toutNouveau;
-    h += `<section class="block"><div class="block-head"><h2 class="eyebrow">Nouveau de Claude · ${fresh.length}</h2></div><div class="list carte-liste">${(tout ? fresh.slice(0, 60) : fresh.slice(0, 3)).map(n => rowHTML(n, {path: true})).join("")}</div>${fresh.length > 3 ? `<button class="btn bas" type="button" data-act="voir-nouveau">${tout ? "Réduire" : "Tout voir (" + fresh.length + ")"}</button>` : ""}</section>`;
-  }
   const recents = [...S.F.values()].filter(fichierVisible).sort((a, b) => b.ajoute.localeCompare(a.ajoute)).slice(0, 10);
   if (recents.length) h += `<section class="block"><div class="block-head"><h2 class="eyebrow">Fichiers récents</h2></div><div class="fstrip">${recents.map(f => tuile(f)).join("")}</div><button class="btn bas" type="button" data-tab-go="fichiers">Tous les fichiers</button></section>`;
   h += carteClaude();
   const tc = [...S.N.values()].filter(n => n.corbeille).length + [...S.F.values()].filter(f => f.corbeille).length;
   h += `<footer class="foot"><button class="link muted-link" type="button" data-go="corbeille">Corbeille${tc ? ` (${tc})` : ""}</button><span aria-hidden="true">·</span><button class="link muted-link" type="button" data-go="reglages">Paramètres et sauvegarde</button></footer>`;
   return h;
-}
-/** Partie Planning : ce qui arrive, le reste de la journée, les 7 prochains jours. */
-function zonePlanning() {
-  const t = today(), mn = nowMin();
-  const occs = avecTrajets(occurrences(t, t)).filter(o => !o.tache);
-  const timed = occs.filter(o => !o.journee), allday = occs.filter(o => o.journee);
-  const reels = occs.filter(o => !o.virtuel), taches = tachesUrgentes();
-  const sous = reels.length ? plural(reels.length, "chose") + " aujourd’hui" : "Rien aujourd’hui";
-  let h = `<section class="zone" aria-labelledby="z-planning"><div class="zone-head"><span class="zone-ico">${ICON.agenda}</span><h2 class="zone-title" id="z-planning">Planning</h2><span class="zone-sub">${esc(sous)}</span></div><div class="zone-card">`;
-  const next = timed.find(o => o.e > mn);
-  if (next) h += carteEnsuite(next, mn);
-  else {
-    const dem = occurrences(addDays(t, 1), addDays(t, 1)).filter(o => !o.tache), p = dem[0];
-    h += `<div class="auj-vide"><p class="quiet">${reels.length ? "Plus rien aujourd’hui." : "Rien de prévu aujourd’hui."}</p>${p ? `<p class="muted">Demain : ${esc(p.n.titre)}${p.journee ? "" : " à " + esc(fmtMin(p.s))}${dem.length > 1 ? ", et " + plural(dem.length - 1, "autre chose", "autres choses") : ""}.</p>` : ""}</div>`;
-  }
-  const autres = [...allday, ...timed.filter(o => o !== next && o.e > mn - 60)];
-  if (autres.length) h += `<div class="tl">${autres.map(ligneJour).join("")}</div>`;
-  if (taches.length) h += `<div class="taches-jour"><div class="block-head"><p class="eyebrow">À faire</p><button class="link" type="button" data-tab-go="taches">Toute la liste</button></div><div class="list">${taches.map(n => ligneTache(n, {date: n.date < today()})).join("")}</div></div>`;
-  h += bandeJours();
-  return h + `</div><button class="zone-cta" type="button" data-tab-go="planning">${ICON.agenda}<span>Ouvrir le planning</span>${ICON.chev}</button></section>`;
 }
 const attrsOcc = o => o.virtuel ? `data-act="trajet" data-date="${o.date}"` : `data-occ="${esc(o.cle)}"`;
 function metaTrajet(o) {
@@ -218,11 +193,6 @@ function carteEnsuite(o, mn) {
   const titre = o.virtuel ? (o.sens === "aller" ? "Départ" + (tr.ville ? " pour " + tr.ville : "") : "Retour" + (tr.domicile ? " à " + tr.domicile : "")) : (o.n.titre || "Sans titre");
   const meta = o.virtuel ? metaTrajet(o) : [fmtPlage(o), o.n.lieu].filter(Boolean).join(" · ");
   return `<button class="now c-${couleurDe(o.n)}${o.virtuel ? " trajet" : ""}" type="button" ${attrsOcc(o)}><span class="now-time">${enCours ? "Là" : esc(fmtCourt(o.s))}<small>${enCours ? "en cours" : (o.virtuel && o.sens === "aller" ? "départ" : "ensuite")}</small></span><span class="now-title">${o.virtuel ? ICON.train : ""}${esc(titre)}</span><span class="now-meta">${esc(meta)}<br><span class="now-rel">${enCours ? "jusqu’à " + esc(fmtMin(o.e)) : esc(dans(o.s - mn))}</span></span></button>`;
-}
-function ligneJour(o) {
-  const passe = !o.journee && o.e <= nowMin();
-  const meta = o.virtuel ? metaTrajet(o) : ([o.journee ? "" : fmtPlage(o), o.n.lieu].filter(Boolean).join(" · ") || pathLabel(o.n.id, false));
-  return `<button class="tl-row${passe ? " passe" : ""}${o.virtuel ? " trajet" : ""}" type="button" ${attrsOcc(o)}><span class="tl-time">${o.journee ? "Journée" : esc(fmtCourt(o.s))}</span><span class="tl-dot c-${couleurDe(o.n)}"></span><span class="row-main"><span class="row-title">${o.virtuel ? ICON.train : ""}${esc(o.n.titre || "Sans titre")}</span><span class="row-meta">${esc(meta)}</span></span></button>`;
 }
 /** Les 7 prochains jours : touche un jour pour l'ouvrir dans le planning. */
 function bandeJours() {
@@ -305,9 +275,11 @@ function vueElement(n, date) {
   const facts = [];
   const occDate = date || (n.type === "evenement" ? prochaineDate(n) : n.date);
   if (n.type === "tache") {
-    facts.push(["Échéance", n.date ? esc(jourLong(n.date)) : "Aucune"]);
+    facts.push([n.heure ? "Quand" : "Échéance", n.date ? esc(jourLong(n.date) + (n.heure ? ", " + fmtHeure(n.heure) + (n.fin ? " – " + fmtHeure(n.fin) : "") : "")) : "Aucune"]);
     facts.push(["Statut", esc(STATUT_LABEL[n.statut] || "À faire")]);
-    if (n.date) facts.push(["Rappel", esc(n.rappel == null ? "Aucun" : (n.rappel === 1440 ? "La veille à 8 h" : "Le jour même à 8 h") + " · " + resumeOptsRappel(optsRappel(n)).toLowerCase())]);
+    if (n.date) facts.push(["Rappel", esc(n.heure ? resumeRappel(n) : n.rappel == null ? "Aucun" : (n.rappel === 1440 ? "La veille à 8 h" : "Le jour même à 8 h") + " · " + resumeOptsRappel(optsRappel(n)).toLowerCase())]);
+    const rang = rangSeance(n);
+    if (rang) facts.push(["Séance", esc(rang.replace("/", " sur "))]);
     const l = lienDe(n);
     if (l) facts.push(["Pour", `<button class="link" type="button" data-occ="${esc(l.n.id + "@" + (l.date || ""))}">${esc(libelleLien(l))}</button>`]);
   }
@@ -323,10 +295,20 @@ function vueElement(n, date) {
   if (facts.length) h += `<dl class="facts">${facts.map(f => `<div><dt>${f[0]}</dt><dd>${f[1]}</dd></div>`).join("")}</dl>`;
   h += n.texte ? `<div class="prose">${md(n.texte, n.id)}</div>` : `<p class="muted">Rien d’écrit pour l’instant.</p>`;
   h += blocTachesLiees(n, date);
-  h += `<div class="actions">${n.type === "tache" ? `<button class="btn primary" type="button" data-act="toggle" data-id="${esc(n.id)}">${done ? "Remettre à faire" : "Marquer comme fait"}</button>` : ""}<button class="btn" type="button" data-act="modifier" data-id="${esc(n.id)}"${date ? ` data-date="${date}"` : ""}>Modifier</button>${estCours(n) ? `<button class="btn" type="button" data-act="prop-revision" data-id="${esc(n.id)}">${ICON.evenement}<span>Caler une révision</span></button>` : ""}${estExamen(n) && (n.type === "tache" ? n.date : prochaineDate(n)) > today() ? `<button class="btn primary" type="button" data-act="preparer" data-id="${esc(n.id)}">${ICON.tache}<span>Préparer ce contrôle</span></button>` : ""}<button class="btn" type="button" data-act="epingler" data-id="${esc(n.id)}">${ICON.epingle}<span>${n.epingle ? "Désépingler" : "Épingler"}</span></button><button class="btn" type="button" data-act="demander" data-id="${esc(n.id)}">${ICON.claude}<span>Demander à Claude</span></button>${n.repete && date ? `<button class="btn danger" type="button" data-act="sauf-jour" data-id="${esc(n.id)}" data-date="${date}">Supprimer ce jour-là</button>` : ""}</div>`;
+  h += `<div class="actions">${n.type === "tache" ? `<button class="btn primary" type="button" data-act="toggle" data-id="${esc(n.id)}">${done ? "Remettre à faire" : "Marquer comme fait"}</button>` : ""}<button class="btn" type="button" data-act="modifier" data-id="${esc(n.id)}"${date ? ` data-date="${date}"` : ""}>Modifier</button>${estCours(n) ? `<button class="btn" type="button" data-act="prop-revision" data-id="${esc(n.id)}">${ICON.evenement}<span>Caler une révision</span></button>` : ""}${boutonsPreparer(n, done)}<button class="btn" type="button" data-act="epingler" data-id="${esc(n.id)}">${ICON.epingle}<span>${n.epingle ? "Désépingler" : "Épingler"}</span></button><button class="btn" type="button" data-act="demander" data-id="${esc(n.id)}">${ICON.claude}<span>Demander à Claude</span></button>${n.repete && date ? `<button class="btn danger" type="button" data-act="sauf-jour" data-id="${esc(n.id)}" data-date="${date}">Supprimer ce jour-là</button>` : ""}</div>`;
   h += `<div class="block">${blocFichiers(n.id, "Photos et fichiers")}</div>`;
   if (n.maj && fmtStamp(n.maj)) h += `<p class="stamp">Modifié ${esc(fmtStamp(n.maj))}${n.majPar === "claude" ? " par Claude" : ""}</p>`;
   return h + `</article>`;
+}
+
+/** Placer une tâche sans date, et préparer en plusieurs fois (pas pour une séance, un cours, le travail ou ce qui est passé). */
+function boutonsPreparer(n, done) {
+  let h = "";
+  if (n.type === "tache" && !n.date && !done) h += `<button class="btn" type="button" data-act="t-quand" data-id="${esc(n.id)}">${ICON.evenement}<span>Choisir quand</span></button>`;
+  const d = dateSujet(n), possible = !done && (!d || d >= today()) && !(n.type === "tache" && n.lie) && !(n.type === "evenement" && (ordinaire(n) || estRevision(n)));
+  const deja = tachesDe(n.id).length > 0;
+  if (possible) h += `<button class="btn${!deja && (estExamen(n) || n.preparer) ? " primary" : ""}" type="button" data-act="preparer" data-id="${esc(n.id)}">${ICON.repete}<span>${deja ? "Ajouter des séances" : "Préparer en plusieurs fois"}</span></button>`;
+  return h;
 }
 
 /* ---------- onglet Fichiers ---------- */
@@ -458,7 +440,7 @@ function vueReglages() {
 }
 
 const DUREES_TRAJET = [20, 30, 40, 45, 50, 55, 60, 65, 70, 75, 80, 90, 100, 110, 120];
-const fmtDureeMin = m => m < 60 ? m + " min" : Math.floor(m / 60) + " h" + (m % 60 ? " " + pad2(m % 60) : "");
+const fmtDureeMin = m => m < 60 ? m + "\u00a0min" : Math.floor(m / 60) + "\u00a0h" + (m % 60 ? "\u00a0" + pad2(m % 60) : "");
 function champsTrajets() {
   const tr = reglagesTrajets();
   const opts = v => optionsListe(DUREES_TRAJET.map(m => [m, fmtDureeMin(m)]), v, " min");
@@ -485,7 +467,16 @@ function vueCorbeille() {
 }
 function vueAide() {
   return barreRetour(null) + `<header class="page-head"><h1 class="h1">Mode d’emploi</h1></header><div class="prose">
-  <h3>L’accueil</h3><p>En haut, la partie <strong>Planning</strong> : ce qui arrive, le reste de ta journée et les 7 prochains jours (touche un jour pour l’ouvrir). En dessous, <strong>Mes sections</strong> : Master, Planning, Autre, Moi… La recherche et le bouton + sont en bas de l’écran, sous le pouce.</p>
+  <h3>La page de garde</h3><ul>
+  <li>L’accueil dit ce que tu as à faire : <strong>aujourd’hui</strong>, <strong>ce soir</strong> (à partir de 17 h 30), <strong>dans la semaine</strong> et <strong>dans le mois</strong>. Touche un des quatre compteurs pour y descendre, le rond pour cocher.</li>
+  <li>Les cours et le travail de tous les jours sont résumés en une ligne : ils sont dans le planning.</li>
+  <li>En dessous, <strong>Mes sections</strong> : Master, Planning, Autre, Moi… La recherche, Actualiser et le bouton + sont en bas de l’écran, sous le pouce.</li></ul>
+  <h3>Actualiser</h3><ul>
+  <li>Tire la page vers le bas (accueil ou À faire), ou touche le bouton rond à côté de la recherche : l’appli regarde ce que Claude a envoyé, l’emploi du temps de la fac et s’il y a une nouvelle version. Elle le fait aussi à chaque ouverture.</li>
+  <li>Les petites infos s’ajoutent toutes seules. Une carte dit ce qui a changé : « C’est noté » la range, « Annuler » remet comme avant (Paramètres › Sécurité garde les derniers changements).</li></ul>
+  <h3>Préparer un sujet</h3><ul>
+  <li>Pour un exposé, un discours, un contrôle ou n’importe quel sujet : « Organiser » demande pour quand, en combien de fois, combien de temps et quels jours. Sous chaque jour, l’appli montre ton premier moment libre.</li>
+  <li>Chaque séance va dans ton planning à son heure et dans À faire, avec un rappel. La page du sujet dit où tu en es.</li></ul>
   <h3>Ranger</h3><p>Le tableau est fait de sections. Dans chaque section il y a des dossiers, et dans les dossiers des notes, des tâches, des événements, des photos et des PDF.</p>
   <h3>Ajouter</h3><p>Le bouton + ajoute ce que tu veux là où tu te trouves : un événement, une tâche, une note, une photo prise sur le moment, une image de ta galerie ou un PDF. Le bouton pour valider est en bas de la fenêtre. Paramètres › Prise en main place les boutons côté main gauche ou droite.</p>
   <h3>Gestes</h3><ul>
@@ -507,17 +498,17 @@ function vueAide() {
   <li>Les créneaux de Planning › Entreprise s’affichent les semaines en entreprise (et celles dont le type n’est pas encore rempli dans Paramètres › Rythme d’alternance).</li>
   <li>Quand un cours, un examen ou un oral tombe pendant un créneau de travail, le créneau s’efface ce jour-là. Pareil les jours fériés, marqués dans le planning.</li></ul>
   <h3>À faire</h3><ul>
-  <li>L’onglet À faire range tes tâches par jour : en retard, aujourd’hui, demain, les jours suivants, plus tard et sans date. Touche le rond pour cocher, « Faites » en bas pour revoir ce qui est coché.</li>
-  <li>Une tâche peut être pour un cours ou un contrôle : elle s’affiche sur sa page, et la liste dit pour quoi elle est.</li>
-  <li>Sur un contrôle (son titre contient contrôle, partiel, DS, oral, rendu…), « Préparer » propose les jours où réviser : le samedi d’avant pour un contrôle en début de semaine, sinon deux jours avant. Chaque jour choisi devient une tâche, avec un rappel discret à 8 h.</li></ul>
+  <li>Tout ce qui se coche est ici : en retard, aujourd’hui, ce soir, dans la semaine, dans le mois, plus tard et sans date (« Quand ? » pour la placer). « Faites » en bas pour revoir ce qui est coché.</li>
+  <li>Les cases « - [ ] » de tes notes sont à la fin, dans « Listes à cocher ».</li>
+  <li>Une tâche peut avoir une heure : elle apparaît alors dans le planning. Elle peut aussi être pour un cours ou un contrôle.</li></ul>
   <h3>Code d’accès et envois privés</h3><ul>
   <li>Paramètres › Sécurité : un code de 4 à 8 chiffres, ou ton empreinte, est demandé pour ouvrir l’appli. Tu choisis quand il est redemandé. Code oublié : le verrouillage de ton téléphone permet d’en choisir un nouveau.</li>
   <li>Sur l’accueil, « Relier à Claude » fait tout en une fois : la clé est créée et ton tableau part vers Claude avec elle. C’est aussi possible depuis Paramètres › Sécurité.</li>
   <li>« Créer ma clé » fabrique une clé que seul ton téléphone peut utiliser. Envoie-la à Claude : il chiffre ses changements pour elle et les publie sur le site de l’appli. Personne d’autre ne peut les lire.</li>
-  <li>À chaque ouverture, l’appli regarde si Claude a publié quelque chose. « Mettre à jour » sur l’accueil l’ajoute, « Voir le détail » montre chaque changement avant ; tu peux annuler juste après ou refuser l’envoi.</li></ul>
+  <li>À chaque ouverture, l’appli regarde si Claude a publié quelque chose et l’ajoute. Un gros changement attend ton accord : « Mettre à jour » sur l’accueil, ou « Voir le détail » avant.</li></ul>
   <h3>Mises à jour</h3><ul>
-  <li>Quand une nouvelle version sort, une carte apparaît en haut de l’accueil : « Mettre à jour » télécharge la version, Android te demande de confirmer, et tes données restent en place.</li>
-  <li>La première fois, Android demande d’autoriser le Tableau à installer des mises à jour : active « Autoriser cette source », puis reviens.</li>
+  <li>Quand une nouvelle version sort, une carte apparaît en haut de l’accueil : touche « Mettre à jour », l’appli se recharge en quelques secondes et tes données restent en place. Si la nouvelle version ne démarre pas, la précédente revient toute seule.</li>
+  <li>Plus rarement, la partie Android change aussi : dans ce cas, Android te demande de confirmer l’installation.</li>
   <li>Paramètres › Mises à jour : vérifier à la main, ou couper la vérification automatique.</li></ul>
   <h3>Révisions</h3><ul>
   <li>Quand tu ajoutes un cours (Master › Cours ou Planning › École), le Tableau propose de caler une révision sur un créneau libre : le soir même, le lendemain ou la veille du cours suivant, chaque semaine si le cours se répète.</li>

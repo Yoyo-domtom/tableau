@@ -74,22 +74,34 @@ final class MiseAJour {
 
     /** Lit un texte du site, jusqu'à max octets (2.7 : un envoi privé peut contenir des PDF). */
     static String lireTexte(String adresse, int max) throws IOException {
+        return new String(lireOctets(adresse, max, null), "UTF-8");
+    }
+
+    /** Lit un fichier du site en mémoire, jusqu'à max octets (3.0 : aussi le paquet de la page). */
+    static byte[] lireOctets(String adresse, int max, Suivi suivi) throws IOException {
         String u = adresse + (adresse.indexOf('?') >= 0 ? "&" : "?") + "t=" + System.currentTimeMillis();
         HttpURLConnection c = ouvrir(u);
         try {
             int code = c.getResponseCode();
             if (code != 200) throw new IOException("HTTP " + code);
+            long prevu = c.getContentLength(), dernier = 0;
             InputStream in = c.getInputStream();
             try {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
-                byte[] b = new byte[8192];
+                byte[] b = new byte[16384];
                 int n, total = 0;
                 while ((n = in.read(b)) > 0) {
                     total += n;
                     if (total > max) throw new IOException("trop gros");
                     out.write(b, 0, n);
+                    long t = System.currentTimeMillis();
+                    if (suivi != null && t - dernier > 120) {
+                        dernier = t;
+                        suivi.progres(total, prevu);
+                    }
                 }
-                return out.toString("UTF-8");
+                if (suivi != null) suivi.progres(total, prevu);
+                return out.toByteArray();
             } finally {
                 in.close();
             }
@@ -170,7 +182,7 @@ final class MiseAJour {
         return r;
     }
 
-    private static String hex(byte[] b) {
+    static String hex(byte[] b) {
         StringBuilder s = new StringBuilder(b.length * 2);
         for (byte x : b) s.append(String.format("%02x", x & 0xff));
         return s.toString();
@@ -222,7 +234,7 @@ final class MiseAJour {
         String m = e.getMessage() == null ? "" : e.getMessage();
         if (m.startsWith("HTTP 404")) return "introuvable";
         if (m.startsWith("HTTP")) return "serveur";
-        if (m.equals("absent")) return "absent";
+        if (m.equals("absent") || m.equals("apk") || m.equals("ancienne") || m.equals("format")) return m;
         return "erreur";
     }
 

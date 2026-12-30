@@ -1,9 +1,10 @@
 "use strict";
-/* Mises à jour de l'appli depuis son site : version.json décrit la dernière version (numéro, APK, empreinte, nouveautés).
-   L'appli vérifie toute seule (au plus toutes les 6 h), propose la mise à jour, télécharge l'APK (contrôlé côté Android)
-   et ouvre l'installateur. Rien n'est envoyé au site : l'appli ne fait que lire. */
+/* Mises à jour de l'appli depuis son site : version.json décrit la dernière version (page, APK, empreintes, nouveautés).
+   3.0 : presque toujours, seule la page change. L'appli la prend sur le site (paquet signé, contrôlé côté Android) et se
+   recharge : un bouton, pas d'installateur. Un nouvel APK n'est proposé que si le code Android a changé.
+   Rien n'est envoyé au site : l'appli ne fait que lire. */
 const MAJ_SOURCE = "__MAJ_SOURCE__"; // remplacé à la publication par l'adresse de version.json
-const MAJ_INTERVALLE = 6 * 3600 * 1000;
+const MAJ_INTERVALLE = 15 * 60 * 1000;
 const MAJ = {etat: "", info: null, fait: 0, total: 0, erreur: "", manuel: false, attenteAutorisation: false};
 
 const reglagesMaj = () => Object.assign({auto: true, verifie: "", ignore: 0, adresse: "", derniere: null}, D.config.maj && typeof D.config.maj === "object" ? D.config.maj : {});
@@ -15,6 +16,16 @@ function adresseMaj() {
 const majPossible = () => !!(A && typeof A.majVerifier === "function" && adresseMaj() && codeInstalle());
 const hoteMaj = () => { try { return new URL(adresseMaj()).host; } catch (e) { return ""; } };
 
+/** 3.0 : la page (tout ce qui est dans assets/) a son propre numéro ; elle peut venir du site sans réinstaller l'APK. */
+const codePage = () => Number(INFOS.page) || 0;
+const pagePossible = () => !!(A && typeof A.pageInstaller === "function" && codePage());
+function infoPage(w) {
+  if (!w || typeof w !== "object") return null;
+  const code = Number(w.code), min = Number(w.apkMin), sha = str(w.sha256).toLowerCase(), fichier = str(w.fichier), signature = str(w.signature);
+  if (!Number.isInteger(code) || code <= 0 || !Number.isInteger(min) || min <= 0) return null;
+  if (!/^https:\/\/[^\s"'<>]+$/.test(fichier) || !/^[0-9a-f]{64}$/.test(sha) || !/^[A-Za-z0-9+\/=]{60,4000}$/.test(signature)) return null;
+  return {code, nom: str(w.nom).slice(0, 20) || String(code), apkMin: min, fichier, sha256: sha, signature, taille: Number(w.taille) > 0 ? Number(w.taille) : 0};
+}
 /** Ne garde de version.json que ce qui est attendu, bien formé. */
 function infoMaj(o) {
   if (!o || typeof o !== "object") return null;
@@ -24,19 +35,26 @@ function infoMaj(o) {
   return {
     versionCode: code, versionName: str(o.versionName).slice(0, 20) || String(code), apk, sha256: sha,
     taille: Number(o.taille) > 0 ? Number(o.taille) : 0, date: DATE_RE.test(str(o.date)) ? str(o.date) : "",
-    nouveautes: (Array.isArray(o.nouveautes) ? o.nouveautes : []).map(x => str(x).slice(0, 300)).filter(Boolean).slice(0, 12)
+    nouveautes: (Array.isArray(o.nouveautes) ? o.nouveautes : []).map(x => str(x).slice(0, 300)).filter(Boolean).slice(0, 12),
+    web: infoPage(o.web)
   };
 }
-const infoAJour = () => {
+/** Ce qu'il y a à prendre : un nouvel APK (rare), sinon une nouvelle page. null si tout est à jour. */
+function infoAJour() {
   const i = MAJ.info || reglagesMaj().derniere;
-  return i && i.versionCode > codeInstalle() ? i : null;
-};
+  if (!i) return null;
+  if (i.versionCode > codeInstalle()) return Object.assign({}, i, {mode: "apk", nom: i.versionName, cle: String(i.versionCode)});
+  const w = i.web;
+  if (!w || !pagePossible() || w.code <= codePage() || w.apkMin > codeInstalle()) return null;
+  return Object.assign({}, i, {mode: "page", nom: w.nom, taille: w.taille, cle: "p" + w.code, refusee: Number(INFOS.pageRefusee) === w.code});
+}
 function messageErreurMaj(e) {
   return {
     reseau: "Pas de connexion internet.", lent: "Le site met trop de temps à répondre.", introuvable: "Le site des mises à jour est introuvable.",
     serveur: "Le site ne répond pas correctement.", format: "Les informations de mise à jour sont illisibles.", adresse: "Adresse du site invalide.",
     empreinte: "Le fichier téléchargé est abîmé : réessaie.", signature: "Ce fichier n’est pas signé comme ton appli : installation refusée.",
-    absent: "Le fichier n’est plus là : relance la mise à jour."
+    absent: "Le fichier n’est plus là : relance la mise à jour.", ancienne: "Tu as déjà cette version.",
+    apk: "Cette version demande d’abord une mise à jour de l’appli elle-même."
   }[e] || "La mise à jour n’a pas marché.";
 }
 function enregistrerMaj(c) { D.config.maj = c; ecrire(); }
@@ -53,11 +71,11 @@ function verifierMaj(manuel) {
   // « Vérifier » regarde aussi si Claude a publié quelque chose pour ce téléphone.
   if (manuel && typeof verifierEnvois === "function") verifierEnvois(false);
 }
-/** Au démarrage et au retour dans l'appli : au plus une fois toutes les 6 h. */
+/** Au démarrage et au retour dans l'appli : au plus une fois tous les quarts d'heure. */
 function verifierMajAuto() {
   if (!majPossible()) return;
   const c = reglagesMaj();
-  if (c.derniere && !(Number(c.derniere.versionCode) > codeInstalle())) { c.derniere = null; enregistrerMaj(c); }
+  if (c.derniere && !infoAJour()) { c.derniere = null; enregistrerMaj(c); }
   if (!c.auto) return;
   const t = Date.parse(c.verifie);
   if (t && Date.now() - t < MAJ_INTERVALLE) return;
@@ -75,28 +93,40 @@ function recevoirMaj(r) {
     enregistrerMaj(c);
     if (manuel) toast(messageErreurMaj(MAJ.erreur));
     majVuesMaj();
+    actuFini("maj", {erreur: MAJ.erreur});
     return;
   }
-  const dispo = info.versionCode > codeInstalle();
   MAJ.info = info;
+  const dispo = infoAJour();
   MAJ.etat = dispo ? "dispo" : "ajour";
   c.derniere = dispo ? info : null;
   enregistrerMaj(c);
-  if (manuel) toast(dispo ? "Tableau " + info.versionName + " est disponible" : "Tu as la dernière version (" + (INFOS.version || info.versionName) + ")");
+  if (manuel) toast(dispo ? "Tableau " + dispo.nom + " est disponible" : "Tu as la dernière version (" + (INFOS.version || info.versionName) + ")");
   majVuesMaj();
+  actuFini("maj", {});
 }
 
-/* ---------- télécharger puis installer ---------- */
+/* ---------- prendre la nouvelle version : la page se recharge toute seule ; un APK passe par l'installateur ---------- */
 function telechargerMaj() {
   const i = infoAJour();
   if (!i || MAJ.etat === "telechargement") return;
-  MAJ.info = i;
   MAJ.etat = "telechargement";
   MAJ.fait = 0;
   MAJ.total = i.taille;
   MAJ.erreur = "";
   majVuesMaj();
-  natif("majTelecharger", i.apk, i.sha256);
+  if (i.mode === "page") {
+    ecrire();
+    cacherToast();
+    natif("pageInstaller", i.web.fichier, i.web.sha256, i.web.signature);
+  } else natif("majTelecharger", i.apk, i.sha256);
+}
+/** La page n'a pas pu être prise (en cas de réussite, Android recharge l'appli et ce message n'arrive jamais). */
+function pageRefusee(r) {
+  MAJ.etat = "erreur";
+  MAJ.erreur = str(r && r.erreur) || "erreur";
+  toast(messageErreurMaj(MAJ.erreur));
+  majVuesMaj();
 }
 function progresMaj(p) {
   MAJ.fait = Number(p.fait) || 0;
@@ -150,7 +180,7 @@ function plusTardMaj() {
   const i = infoAJour();
   if (!i) return;
   const c = reglagesMaj();
-  c.ignore = i.versionCode;
+  c.ignore = i.cle;
   enregistrerMaj(c);
   majVuesMaj();
   toast("D’accord. Elle reste dans Paramètres › Mises à jour.");
@@ -169,11 +199,11 @@ function boutonsMaj(carte) {
 /** Carte en haut de l'accueil quand une nouvelle version est là. */
 function carteMaj() {
   const i = infoAJour();
-  if (!i || (reglagesMaj().ignore === i.versionCode && MAJ.etat !== "telechargement" && MAJ.etat !== "pret")) return "";
+  if (!i || i.refusee || (String(reglagesMaj().ignore) === i.cle && MAJ.etat !== "telechargement" && MAJ.etat !== "pret")) return "";
   const nouv = i.nouveautes.slice(0, 3);
   return `<section class="block" id="maj-carte"><div class="maj-card">
-    <p class="eyebrow">Mise à jour${i.taille ? " · " + esc(fmtTaille(i.taille)) : ""}</p>
-    <p class="maj-titre">Tableau ${esc(i.versionName)} est disponible</p>
+    <p class="eyebrow">Mise à jour${i.taille ? " · " + esc(fmtTaille(i.taille)) : ""}${i.mode === "page" ? " · quelques secondes" : ""}</p>
+    <p class="maj-titre">Tableau ${esc(i.nom)} est disponible</p>
     ${nouv.length ? `<ul class="maj-nouv">${nouv.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
     ${MAJ.etat === "erreur" && MAJ.erreur ? `<p class="err" style="margin:0">${esc(messageErreurMaj(MAJ.erreur))}</p>` : ""}
     ${boutonsMaj(true)}</div></section>`;
@@ -184,14 +214,15 @@ function sectionMaj() {
   let etat;
   if (!majPossible()) etat = `<p class="muted" style="margin:0">Cette version n’est reliée à aucun site de mises à jour.</p>`;
   else if (MAJ.etat === "verif") etat = `<p class="muted" style="margin:0">Vérification…</p>`;
-  else if (i) etat = `<p class="maj-titre">Tableau ${esc(i.versionName)} est disponible</p>${i.nouveautes.length ? `<ul class="maj-nouv">${i.nouveautes.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}${boutonsMaj(false)}`;
+  else if (i && i.refusee && MAJ.etat !== "telechargement") etat = `<p style="margin:0">La version ${esc(i.nom)} n’a pas démarré sur ton téléphone : la précédente est revenue, rien n’est perdu. Dis-le à Claude pour qu’il la corrige.</p><div><button class="btn sm" type="button" data-act="maj-telecharger">Réessayer</button></div>`;
+  else if (i) etat = `<p class="maj-titre">Tableau ${esc(i.nom)} est disponible</p>${i.nouveautes.length ? `<ul class="maj-nouv">${i.nouveautes.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}${boutonsMaj(false)}`;
   else if (MAJ.etat === "erreur") etat = `<p class="err" style="margin:0">${esc(messageErreurMaj(MAJ.erreur))}</p>`;
   else etat = `<p class="muted" style="margin:0">${c.verifie ? "À jour · vérifié " + esc(fmtStamp(c.verifie)) : "Pas encore vérifié"}</p>`;
   return `<div class="card" id="maj-reglages">
-    <p class="muted" style="margin:0">Version installée : <b>${esc(INFOS.version || "?")}</b></p>
+    <p class="muted" style="margin:0">Version : <b>${esc(INFOS.version || "?")}</b>${INFOS.pageSite ? ` · prise sur le site <button class="link muted-link" type="button" data-act="page-retirer" style="padding:0 0 0 6px;font-size:13.5px">Revenir à la ${esc(INFOS.apk || "version d’origine")}</button>` : ""}</p>
     ${etat}
     ${majPossible() && !i && MAJ.etat !== "verif" ? `<div><button class="btn sm" type="button" data-act="maj-verifier">Vérifier maintenant</button></div>` : ""}
-    ${majPossible() ? `<label class="switch" for="r-maj-auto"><span>Vérifier toute seule<small>Au plus une fois toutes les 6 heures, quand tu ouvres l’appli</small></span><input type="checkbox" id="r-maj-auto"${c.auto ? " checked" : ""}></label>
+    ${majPossible() ? `<label class="switch" for="r-maj-auto"><span>Vérifier toute seule<small>Quand tu ouvres l’appli</small></span><input type="checkbox" id="r-maj-auto"${c.auto ? " checked" : ""}></label>
     <p class="hint">Depuis ${esc(hoteMaj())}. L’appli lit seulement le numéro de la dernière version : rien de ton tableau n’est envoyé. Tes données restent dans le téléphone pendant la mise à jour.</p>` : ""}</div>`;
 }
 /** Met à jour la carte et la section sans tout redessiner. */

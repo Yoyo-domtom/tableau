@@ -202,7 +202,7 @@ function sectionSecurite() {
 }
 
 /* ---------- clé du téléphone ---------- */
-const ENV = {etat: "", manuel: false, cle: "", recus: [], creation: false};
+const ENV = {etat: "", manuel: false, cle: "", recus: [], creation: false, file: [], fait: []};
 function etatCle() { try { return JSON.parse(natif("cleEtat") || "{}") || {}; } catch (e) { return {}; } }
 const idCle = id => (str(id).toUpperCase().match(/.{1,4}/g) || []).join("-");
 function carteCle() {
@@ -215,7 +215,9 @@ function carteCle() {
   const vus = Object.values(r.vus || {}), appliques = vus.filter(v => v === "applique").length;
   h += `<p class="muted">Clé <span class="cle-id">${esc(idCle(c.id))}</span>${c.cree && fmtStamp(c.cree) ? ", créée " + esc(fmtStamp(c.cree)) : ""}.${appliques ? " " + plural(appliques, "envoi appliqué", "envois appliqués") + "." : ""}</p>`;
   h += `<label class="switch" for="r-envois-auto"><span>Regarder s’il y a un envoi<small>À l’ouverture de l’appli</small></span><input type="checkbox" id="r-envois-auto"${r.auto ? " checked" : ""}></label>`;
+  h += `<label class="switch" for="r-envois-direct"><span>Ajouter les petites infos toutes seules<small>Tu vois ce qui a changé sur l’accueil et tu peux annuler</small></span><input type="checkbox" id="r-envois-direct"${r.direct ? " checked" : ""}></label>`;
   h += `<div class="btn-row"><button class="btn sm primary" type="button" data-act="cle-envoyer">${ICON.envoyer}<span>Envoyer ma clé à Claude</span></button><button class="btn sm" type="button" data-act="envois-verifier"${ENV.etat === "verif" ? " disabled" : ""}>${ENV.etat === "verif" ? "Vérification…" : "Vérifier"}</button></div>`;
+  h += derniersEnvois();
   h += `<p class="hint">La clé est aussi jointe quand tu envoies ton tableau à Claude. Elle ne sert qu’à chiffrer : la donner ne permet pas de lire tes envois.</p>`;
   h += `<div class="sheet-foot"><button class="btn sm danger" type="button" data-act="cle-changer">Changer de clé</button></div>`;
   return h + `</div>`;
@@ -265,8 +267,10 @@ function envoyerCle() {
   noterCleEnvoyee();
 }
 
-/* ---------- envois privés : liste sur le site, téléchargement, ouverture avec la clé, aperçu, application ---------- */
-const reglagesEnvois = () => Object.assign({auto: true, vus: {}, verifie: ""}, D && D.config.envois && typeof D.config.envois === "object" ? D.config.envois : {});
+/* ---------- envois privés : liste sur le site, téléchargement, ouverture avec la clé, application ----------
+   3.0 : les petites infos s'ajoutent toutes seules, dans l'ordre où Claude les a envoyées ; l'accueil dit ce qui a changé et
+   « Annuler » remet comme avant. Un gros envoi (ou un envoi qui demande l'accord) attend le bouton « Mettre à jour ». */
+const reglagesEnvois = () => Object.assign({auto: true, direct: true, vus: {}, verifie: "", journal: []}, D && D.config.envois && typeof D.config.envois === "object" ? D.config.envois : {});
 function enregistrerEnvois(c) {
   const ids = Object.keys(c.vus || {});
   if (ids.length > 60) { const garder = ids.sort().slice(-60); c.vus = Object.fromEntries(garder.map(k => [k, c.vus[k]])); }
@@ -312,30 +316,169 @@ function recevoirEnvois(d) {
   if (!d.ok) {
     // Tant que Claude n'a rien publié, la liste n'existe pas encore.
     if (manuel) toast(d.erreur === "introuvable" ? "Aucun envoi de Claude pour l’instant." : messageErreurMaj(str(d.erreur)));
+    actuFini("envois", {erreur: d.erreur === "introuvable" ? "" : str(d.erreur) || "erreur"});
     return;
   }
   let liste = [];
   try { const o = JSON.parse(str(d.texte)); liste = Array.isArray(o.envois) ? o.envois : []; } catch (e) { liste = []; }
-  const nouveaux = liste.filter(e => e && ID_ENVOI_RE.test(str(e.id)) && str(e.cle) === ENV.cle && !c.vus[e.id]
-    && /^envois\/[A-Za-z0-9_-]{6,64}\.json$/.test(str(e.fichier)) && !ENV.recus.some(x => x.id === e.id)).slice(0, 5);
-  if (!nouveaux.length) { if (manuel) toast(ENV.recus.length ? "Un envoi de Claude attend sur l’accueil." : "Rien de nouveau de Claude."); return; }
-  for (const e of nouveaux.reverse()) natif("envoiOuvrir", baseSite() + e.fichier, e.id);
+  // Du plus ancien au plus récent, un par un : un envoi peut compléter le précédent. « chemin » et « page » (3.0) : un envoi qui
+  // utilise des champs récents dit de quelle version il a besoin ; une page plus ancienne le garde pour après sa mise à jour.
+  let nouveaux = liste.filter(e => e && ID_ENVOI_RE.test(str(e.id)) && str(e.cle) === ENV.cle && !c.vus[e.id] && !ENV.recus.some(x => x.id === e.id))
+    .map(e => ({id: e.id, fichier: str(e.chemin || e.fichier), page: Number(e.page) || 0})).filter(e => /^envois\/[A-Za-z0-9_-]{6,64}\.json$/.test(e.fichier))
+    .sort((a, b) => (a.id < b.id ? -1 : 1));
+  const trop = nouveaux.findIndex(e => e.page > codePage());
+  if (trop >= 0) nouveaux = nouveaux.slice(0, trop);
+  if (!nouveaux.length) {
+    if (manuel) toast(trop >= 0 ? "Un envoi de Claude attend la mise à jour de l’appli." : ENV.recus.length ? "Un envoi de Claude attend sur l’accueil." : "Rien de nouveau de Claude.");
+    actuFini("envois", {});
+    return;
+  }
+  ENV.file = nouveaux;
+  ENV.fait = [];
+  ouvrirSuivant();
+}
+function ouvrirSuivant() {
+  const e = ENV.file[0];
+  if (e) natif("envoiOuvrir", baseSite() + e.fichier, e.id);
+  else finEnvois("");
 }
 function recevoirEnvoi(d) {
   const id = str(d.id);
   if (!ID_ENVOI_RE.test(id)) return;
+  const attendu = ENV.file.length > 0 && ENV.file[0].id === id;
+  if (attendu) ENV.file.shift();
+  const erreur = traiterEnvoi(id, d);
+  if (!attendu) { finEnvois(""); return; }
+  // Réseau coupé en route : on garde l'ordre, la suite se fera à la prochaine actualisation.
+  if (erreur) { ENV.file = []; finEnvois(erreur); return; }
+  ouvrirSuivant();
+}
+/** Range un envoi reçu : appliqué tout de suite, ou en attente du bouton. Renvoie une erreur seulement s'il faudra réessayer. */
+function traiterEnvoi(id, d) {
   if (!d.ok) {
     const e = str(d.erreur);
     if (e === "autre-cle") noterEnvoi(id, "autre-cle");
     else if (e === "abime" || e === "format") { noterEnvoi(id, "illisible"); toast("Un envoi de Claude est illisible : demande-lui de le refaire."); }
-    return;
+    else return e || "erreur";
+    return "";
   }
   let p = null;
   try { p = analyserCode(str(d.texte)); } catch (e) { p = null; }
-  if (!p || p.kind !== "changes") { noterEnvoi(id, "illisible"); return; }
-  ENV.recus = ENV.recus.filter(x => x.id !== id).concat([{id, p, n: apercuChangements(p.obj).length}]);
-  if (ST.route === "accueil") { const hb = $("#home-body"); if (hb) hb.innerHTML = corpsAccueil(); }
-  toast("Claude t’a envoyé une mise à jour", {label: "Mettre à jour", fn: () => appliquerEnvoi(id)});
+  if (!p || p.kind !== "changes") { noterEnvoi(id, "illisible"); return ""; }
+  const lignes = apercuChangements(p.obj);
+  // Un envoi qui attend déjà bloque les suivants : ils pourraient en dépendre.
+  if (reglagesEnvois().direct && !ENV.recus.length && envoiMineur(p.obj, lignes) && appliquerDirect(id, p.obj, lignes)) return "";
+  ENV.recus = ENV.recus.filter(x => x.id !== id).concat([{id, p, n: lignes.length}]);
+  return "";
+}
+/** Petit envoi : pas plus de 60 changements, pas plus de 5 éléments à la corbeille, et rien que Claude ait voulu faire valider. */
+const envoiMineur = (o, lignes) => o.demander !== true && lignes.length <= 60 && (Array.isArray(o.corbeille) ? o.corbeille.length : 0) <= 5;
+function appliquerDirect(id, obj, lignes) {
+  const avant = JSON.stringify(D);
+  let resume;
+  try { resume = appliquerChangements(obj); } catch (e) {
+    D = JSON.parse(avant);
+    noterErreur("envoi " + id + " : " + (e && e.message));
+    return false;
+  }
+  noterApplique(id, avant, lignes, resume);
+  ENV.fait.push(id);
+  ecrire();
+  reindexer();
+  return true;
+}
+/** Fin d'une série : un seul message pour tout ce qui vient d'arriver, puis les questions (en combien de fois, quels jours). */
+function finEnvois(erreur) {
+  const ids = ENV.fait, change = ids.length > 0 || ENV.recus.length > 0;
+  ENV.fait = [];
+  if (ids.length) {
+    const l = lignesDe(reglagesEnvois().journal.filter(x => ids.includes(x.id)));
+    const texte = l.length === 1 ? (l[0].k === "ajout" ? "Ajouté : " : "Mis à jour : ") + l[0].t.split(" → ")[0] : "Claude a mis à jour ton Tableau : " + plural(l.length, "changement");
+    sauver({text: texte, action: {label: "Annuler", fn: () => annulerEnvois(ids)}});
+  } else if (ENV.recus.length) {
+    if (ST.route === "accueil") { const hb = $("#home-body"); if (hb) hb.innerHTML = corpsAccueil(); }
+    const dernier = ENV.recus[0];
+    toast("Claude t’a envoyé une mise à jour", {label: "Mettre à jour", fn: () => appliquerEnvoi(dernier.id)});
+  }
+  actuFini("envois", {erreur, change});
+  if (ids.length) setTimeout(poserQuestion, 900);
+}
+
+/* ---------- journal des envois : ce qui a changé, et de quoi revenir en arrière ---------- */
+const hacher = t => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return h; };
+const TABLES = ["nodes", "fichiers", "semaines", "remarques"];
+/** Pour chaque chose touchée : sa valeur d'avant, et l'empreinte de celle d'après (pour ne pas écraser ce que Nathan a changé depuis). */
+function inverseDe(avant, apres) {
+  const inv = {};
+  for (const k of TABLES) {
+    const a = avant[k] || {}, b = apres[k] || {}, r = {};
+    for (const id of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      const x = a[id] === undefined ? "" : JSON.stringify(a[id]), y = b[id] === undefined ? "" : JSON.stringify(b[id]);
+      if (x !== y) r[id] = [a[id] === undefined ? null : a[id], hacher(y)];
+    }
+    if (Object.keys(r).length) inv[k] = r;
+  }
+  const ta = JSON.stringify(avant.config.trajets || null), tb = JSON.stringify(apres.config.trajets || null);
+  if (ta !== tb) inv.trajets = [avant.config.trajets || null, hacher(tb)];
+  return inv;
+}
+function noterApplique(id, avantTexte, lignes, resume) {
+  const c = reglagesEnvois(), entree = {id, date: maintenantIso(), resume, lignes: lignes.slice(0, 40), vu: false};
+  const inv = inverseDe(JSON.parse(avantTexte), D);
+  if (JSON.stringify(inv).length < 150000) entree.inv = inv;
+  c.vus = Object.assign({}, c.vus, {[id]: "applique"});
+  c.journal = [entree].concat(Array.isArray(c.journal) ? c.journal : []).slice(0, 12).map((x, i) => (i > 5 && x.inv ? Object.assign({}, x, {inv: undefined}) : x));
+  D.config.envois = c;
+}
+/** Remet ce qu'un envoi a changé, sauf ce qui a été modifié depuis. */
+function annulerEnvois(ids) {
+  let remis = 0, gardes = 0;
+  for (const id of ids) {
+    const c = reglagesEnvois(), e = c.journal.find(x => x.id === id);
+    if (!e || !e.inv) continue;
+    for (const k of TABLES) {
+      for (const [x, [prev, h]] of Object.entries(e.inv[k] || {})) {
+        const cur = D[k][x] === undefined ? "" : JSON.stringify(D[k][x]);
+        if (hacher(cur) !== h) { gardes++; continue; }
+        if (prev === null && k === "fichiers") D[k][x] = Object.assign({}, D[k][x], {corbeille: true}, tampon());
+        else if (prev === null) delete D[k][x];
+        else D[k][x] = prev;
+        remis++;
+      }
+    }
+    if (e.inv.trajets && hacher(JSON.stringify(D.config.trajets || null)) === e.inv.trajets[1] && e.inv.trajets[0]) { D.config.trajets = e.inv.trajets[0]; remis++; }
+    c.vus = Object.assign({}, c.vus, {[id]: "annule"});
+    c.journal = c.journal.map(x => (x.id === id ? {id, date: x.date, resume: x.resume, lignes: x.lignes, vu: true, annule: true} : x));
+    D.config.envois = c;
+  }
+  fermerFeuille();
+  sauver(remis ? "Remis comme avant" + (gardes ? " (sauf ce que tu as modifié depuis)" : "") : "Rien à annuler");
+}
+const journalNonVu = () => reglagesEnvois().journal.filter(x => !x.vu);
+function envoisVus() {
+  const c = reglagesEnvois();
+  c.journal = c.journal.map(x => (x.vu ? x : Object.assign({}, x, {vu: true})));
+  D.config.envois = c;
+}
+const LAB_CHANGE = {ajout: "Ajout", modif: "Modif", corbeille: "Corbeille", fichier: "Fichier", semaines: "Rythme", demandes: "Demandes", "réglages": "Réglages"};
+const listeChangements = l => `<ul class="apercu edt">${l.map(x => `<li><b class="k-${esc(x.k)}">${esc(LAB_CHANGE[x.k] || x.k)}</b><span>${esc(x.t)}</span></li>`).join("")}</ul>`;
+/** Les lignes de plusieurs envois, du plus ancien au plus récent ; un ajout complété ensuite ne compte qu'une fois. */
+function lignesDe(entrees) {
+  const l = entrees.slice().sort((a, b) => (a.id < b.id ? -1 : 1)).flatMap(x => x.lignes), ajoutes = new Set(l.filter(x => x.k === "ajout" && x.id).map(x => x.id));
+  return l.filter(x => !(x.k === "modif" && ajoutes.has(x.id)));
+}
+/** Accueil : ce que Claude vient d'ajouter ou de changer tout seul. */
+function carteJournal() {
+  const j = journalNonVu();
+  if (!j.length) return "";
+  const l = lignesDe(j), annulables = j.filter(x => x.inv);
+  return `<div class="block"><div class="notice edt-carte"><p class="notice-title">${ICON.claude}Claude a mis à jour ton Tableau</p><p class="muted">${esc(cap(fmtStamp(j[0].date)))} · ${plural(l.length, "changement")}</p>${listeChangements(l.slice(0, 4))}${l.length > 4 ? `<p class="muted">et ${plural(l.length - 4, "autre")}</p>` : ""}<div class="btn-row"><button class="btn sm primary" type="button" data-act="envois-vus">C’est noté</button>${annulables.length ? `<button class="btn sm" type="button" data-act="envois-annuler" data-ids="${esc(annulables.map(x => x.id).join(","))}">Annuler</button>` : ""}</div></div></div>`;
+}
+/** Paramètres : les derniers envois. */
+function derniersEnvois() {
+  const j = reglagesEnvois().journal.slice(0, 6);
+  if (!j.length) return "";
+  return `<details class="env-hist"><summary>Derniers changements de Claude</summary>${j.map(x => `<div class="env-jour"><p><b>${esc(cap(fmtStamp(x.date)))}</b>${x.annule ? " · annulé" : ""}</p>${listeChangements(x.lignes.slice(0, 8))}${x.lignes.length > 8 ? `<p class="hint">et ${plural(x.lignes.length - 8, "autre")}</p>` : ""}${x.inv && !x.annule ? `<button class="link danger" type="button" data-act="envois-annuler" data-ids="${esc(x.id)}">Annuler cet envoi</button>` : ""}</div>`).join("")}</details>`;
 }
 function voirEnvoi(id) {
   const e = ENV.recus.find(x => x.id === id);

@@ -50,7 +50,7 @@ const JOURS_NOM = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", 
 
 const relDay = s => { const t = today(); if (s === t) return "aujourd’hui"; if (s === addDays(t, 1)) return "demain"; if (s === addDays(t, -1)) return "hier"; return F_DAY.format(pd(s)); };
 const jourLong = s => cap(F_LONG.format(pd(s)));
-const fmtHeure = h => { if (!h) return ""; const p = String(h).split(":"); return Number(p[0]) + " h" + (p[1] && p[1] !== "00" ? " " + p[1] : ""); };
+const fmtHeure = h => { if (!h) return ""; const p = String(h).split(":"); return Number(p[0]) + "\u00a0h" + (p[1] && p[1] !== "00" ? "\u00a0" + p[1] : ""); }; // espaces insécables : une heure ne se coupe pas
 const fmtMin = m => fmtHeure(fromMin(m));
 const fmtCourt = m => Math.floor(m / 60) + ":" + pad2(m % 60);
 const hm = d => fmtHeure(pad2(d.getHours()) + ":" + pad2(d.getMinutes()));
@@ -62,7 +62,7 @@ function dans(min) {
   if (min <= 0) return "maintenant";
   if (min < 60) return "dans " + min + " min";
   const h = Math.floor(min / 60), m = min % 60;
-  return "dans " + h + " h" + (m ? " " + pad2(m) : "");
+  return "dans " + h + "\u00a0h" + (m ? "\u00a0" + pad2(m) : "");
 }
 
 /* ---------- icônes ---------- */

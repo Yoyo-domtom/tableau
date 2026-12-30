@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Compile et signe l'APK du Tableau, puis prépare le site de téléchargement (page, version.json, APK).
+"""Compile et signe l'APK du Tableau et le paquet de la page, puis prépare le site (téléchargement, version.json, APK, paquet).
 
     python3 outils/publier.py --cle chemin/tableau.jks --source https://<pseudo>.github.io/tableau/version.json
 
 Mot de passe de la clé : variable d'environnement TABLEAU_CLE_MDP, ou --mdp-fichier.
 Outils Android : ANDROID_HOME (build-tools + platforms, comme sur GitHub Actions) ou ceux du système
 (aapt, dalvik-exchange, zipalign, apksigner, /usr/lib/android-sdk). La clé ne doit jamais être dans le dépôt.
+
+Deux numéros (3.0) :
+- app/assets/version.json : la page (« code » monte à chaque version, « nom » est celui que Nathan voit, « apkMin » est le
+  plus petit versionCode d'APK qui sait l'afficher). L'appli prend cette page sur le site, sans réinstaller d'APK.
+- AndroidManifest.xml : l'APK. versionCode ne monte (jusqu'au « code » de la page) que si app/src, app/res ou le manifeste changent.
 """
-import argparse, datetime, glob, hashlib, html, json, os, re, shutil, subprocess, sys
+import argparse, datetime, glob, hashlib, html, json, os, re, shutil, subprocess, sys, zipfile
 
 RACINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(RACINE, "app")
@@ -45,6 +50,38 @@ def version():
     return code, nom
 
 
+def fiche_page():
+    """app/assets/version.json, vérifiée avec le manifeste et vues.js : un numéro oublié arrête la publication."""
+    f = json.load(open(os.path.join(APP, "assets", "version.json"), encoding="utf-8"))
+    code_apk, _ = version()
+    v = open(os.path.join(APP, "assets", "js", "vues.js"), encoding="utf-8").read()
+    vu = re.search(r'const VERSION_NOUVEAUTES = "([^"]+)"', v).group(1)
+    if f.get("app") != "fr.nathan.tableau" or not isinstance(f.get("code"), int) or not isinstance(f.get("apkMin"), int):
+        sys.exit("app/assets/version.json : champs app, code, nom, apkMin attendus")
+    if not f["apkMin"] <= code_apk <= f["code"]:
+        sys.exit(f"Numéros incohérents : il faut apkMin ({f['apkMin']}) <= versionCode ({code_apk}) <= code de la page ({f['code']})")
+    if vu != f["nom"]:
+        sys.exit(f"VERSION_NOUVEAUTES ({vu}) et le nom de la page ({f['nom']}) doivent être les mêmes")
+    return f
+
+
+def paquet_page(assets, cle, mdp_fichier, travail):
+    """Le contenu d'assets/ dans un .zip (toujours les mêmes octets pour les mêmes fichiers), et sa signature en base64."""
+    chemin = os.path.join(travail, "page.zip")
+    noms = sorted(os.path.relpath(os.path.join(r, f), assets).replace(os.sep, "/") for r, _, fs in os.walk(assets) for f in fs)
+    with zipfile.ZipFile(chemin, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for n in noms:
+            i = zipfile.ZipInfo(n, (2026, 1, 1, 0, 0, 0))
+            i.compress_type, i.external_attr = zipfile.ZIP_DEFLATED, 0o644 << 16
+            z.writestr(i, open(os.path.join(assets, n), "rb").read())
+    env = {k: v for k, v in os.environ.items() if k not in ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS")}
+    cmd = ["java", os.path.join(RACINE, "outils", "SignerPage.java"), cle, "tableau", chemin] + ([mdp_fichier] if mdp_fichier else [])
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    if r.returncode or not re.fullmatch(r"[A-Za-z0-9+/=]{60,}", r.stdout.strip()):
+        sys.exit("Signature de la page impossible\n" + r.stderr)
+    return chemin, r.stdout.strip()
+
+
 def nouveautes():
     """Les nouveautés affichées dans l'appli (vues.js) servent aussi pour le site."""
     v = open(os.path.join(APP, "assets", "js", "vues.js"), encoding="utf-8").read()
@@ -65,6 +102,13 @@ def compiler(source, cle, mdp_fichier, travail):
     js = open(maj, encoding="utf-8").read()
     assert "__MAJ_SOURCE__" in js
     open(maj, "w", encoding="utf-8").write(js.replace('"__MAJ_SOURCE__"', json.dumps(source)))
+    # Chaque version de la page a ses propres adresses de scripts : le navigateur ne peut pas ressortir une ancienne copie.
+    accueil = os.path.join(src, "assets", "index.html")
+    page = open(accueil, encoding="utf-8").read()
+    code_page = fiche_page()["code"]
+    page, n = re.subn(r'(src|href)="((?:js/)?[A-Za-z0-9_-]+\.(?:js|css))"', rf'\1="\2?v={code_page}"', page)
+    assert n > 10, "index.html : scripts introuvables"
+    open(accueil, "w", encoding="utf-8").write(page)
     gen, obj, dex = (os.path.join(travail, d) for d in ("gen", "obj", "dex"))
     for d in (gen, obj, dex):
         os.makedirs(d)
@@ -94,11 +138,13 @@ def compiler(source, cle, mdp_fichier, travail):
     mdp = "file:" + mdp_fichier if mdp_fichier else "env:TABLEAU_CLE_MDP"
     lancer([t["apksigner"], "sign", "--ks", cle, "--ks-key-alias", "tableau", "--ks-pass", mdp, "--out", signe, aligne])
     lancer([t["apksigner"], "verify", signe])
-    return signe
+    return signe, paquet_page(assets, cle, mdp_fichier, travail)
 
 
-def site(apk, sortie, source):
-    code, nom = version()
+def site(apk, page_signee, sortie, source):
+    code, _ = version()
+    fiche = fiche_page()
+    nom = fiche["nom"]
     base = source.rsplit("/", 1)[0] + "/"
     donnees = open(apk, "rb").read()
     sha, taille = hashlib.sha256(donnees).hexdigest(), len(donnees)
@@ -110,6 +156,12 @@ def site(apk, sortie, source):
     shutil.copy(apk, os.path.join(sortie, nom_apk))
     info = {"app": "fr.nathan.tableau", "versionCode": code, "versionName": nom, "date": jour, "apk": base + nom_apk,
             "sha256": sha, "taille": taille, "nouveautes": nouv, "page": base}
+    zip_page, signature = page_signee
+    octets = open(zip_page, "rb").read()
+    nom_zip = f"page-{fiche['code']}.zip"
+    shutil.copy(zip_page, os.path.join(sortie, nom_zip))
+    info["web"] = {"code": fiche["code"], "nom": nom, "apkMin": fiche["apkMin"], "fichier": base + nom_zip,
+                   "sha256": hashlib.sha256(octets).hexdigest(), "signature": signature, "taille": len(octets)}
     json.dump(info, open(os.path.join(sortie, "version.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     modele = open(os.path.join(RACINE, "site", "modele.html"), encoding="utf-8").read()
     mois = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
@@ -147,9 +199,11 @@ def main():
         sys.exit("--source doit être une adresse https qui finit par /version.json")
     if not a.mdp_fichier and not os.environ.get("TABLEAU_CLE_MDP"):
         sys.exit("Mot de passe de la clé manquant (TABLEAU_CLE_MDP ou --mdp-fichier)")
-    apk = compiler(a.source, a.cle, a.mdp_fichier, a.travail)
-    info = site(apk, a.sortie, a.source)
+    fiche_page()
+    apk, page_signee = compiler(a.source, a.cle, a.mdp_fichier, a.travail)
+    info = site(apk, page_signee, a.sortie, a.source)
     print(f"Tableau {info['versionName']} (code {info['versionCode']}) · {info['taille']} octets · sha256 {info['sha256']}")
+    print(f"Page {info['web']['nom']} (code {info['web']['code']}, APK {info['web']['apkMin']} au moins) · {info['web']['taille']} octets")
     print("Site prêt dans", a.sortie)
 
 

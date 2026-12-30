@@ -353,6 +353,12 @@ const MSG_EDT = {
 };
 const messageEdt = e => MSG_EDT[e] || (/^http-(401|403|404|410)$/.test(e) ? "Le lien ne marche plus : reprends le lien iCal dans l’ENT." : MSG_EDT.lecture);
 function recevoirEdt(d) {
+  const vus = D ? JSON.stringify(reglagesEdt().aVoir || []) : "";
+  try { traiterEdt(d); } finally {
+    if (D) actuFini("edt", {erreur: reglagesEdt().erreur, change: !!EDT.propose || JSON.stringify(reglagesEdt().aVoir || []) !== vus});
+  }
+}
+function traiterEdt(d) {
   const manuel = EDT.manuel;
   EDT.etat = "";
   EDT.manuel = false;

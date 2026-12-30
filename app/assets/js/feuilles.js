@@ -146,8 +146,9 @@ function ouvrirEditeur(opts) {
       <div class="field"><label for="e-lieu">Lieu</label><input type="text" id="e-lieu" value="${esc(v.lieu)}" maxlength="120" autocomplete="off" placeholder="Ex. : bâtiment 36, salle 2"></div>`;
   }
   if (type === "tache") {
-    b += `<div class="row2"><div class="field"><label for="e-date">Échéance</label><input type="date" id="e-date" value="${esc(v.date)}"></div>
-      <div class="field"><label for="e-rappel">Rappel</label><select id="e-rappel">${RAPPELS_JOUR.map(([k, l]) => `<option value="${k}"${String(v.rappel == null ? "" : v.rappel) === k ? " selected" : ""}>${l}</option>`).join("")}</select></div></div>
+    b += `<div class="field"><label for="e-date">Pour le</label><input type="date" id="e-date" value="${esc(v.date)}"></div>
+      <div class="row2"><div class="field"><label for="e-heure">Heure (facultatif)</label><input type="time" id="e-heure" value="${esc(v.heure)}"></div><div class="field"><label for="e-fin">Jusqu’à</label><input type="time" id="e-fin" value="${esc(v.fin)}"></div></div>
+      <div class="field"><label for="e-rappel">Rappel</label><select id="e-rappel"></select></div>
       <div class="sub-fields" data-si="rappel-opts">${champsRappel("e", ex ? optsRappel(v) : rappelDefaut())}</div>
       <fieldset class="field"><legend class="lbl">Statut</legend><div class="seg seg3">${[["a-faire", "À faire"], ["en-cours", "En cours"], ["fait", "Fait"]].map(([k, l]) => `<label><input type="radio" name="e-statut" value="${k}" id="e-st-${k}"${(v.statut || "a-faire") === k ? " checked" : ""}><span>${l}</span></label>`).join("")}</div></fieldset>
       <div class="field"><label for="e-lie">Pour (cours ou contrôle)</label><select id="e-lie">${optionsLien(str(v.lie), str(v.lieDate))}</select></div>`;
@@ -167,17 +168,17 @@ function ouvrirEditeur(opts) {
   if (ex && type !== "dossier") b += `<div class="field"><label for="e-type">Transformer en</label><select id="e-type">${["note", "tache", "evenement"].map(t => `<option value="${t}"${t === type ? " selected" : ""}>${TYPE_LABEL[t]}</option>`).join("")}</select></div>`;
   if (ex) b += `<div class="sheet-foot"><button type="button" class="btn danger" data-act="corbeille-noeud" data-id="${esc(ex.id)}">${ICON.corbeille}<span>Mettre à la corbeille</span></button></div>`;
   ouvrirFeuille(formFeuille("f-edit", titreF, b, ex ? "Enregistrer" : "Ajouter"), "editeur", ex ? null : "#e-titre");
-  if (type === "evenement") remplirRappels(v.rappel);
+  if (type === "evenement" || type === "tache") remplirRappels(v.rappel);
   majEditeur();
 }
 function remplirRappels(courant) {
   const sel = $("#e-rappel");
   if (!sel) return;
-  const journee = coche("e-journee");
+  const journee = ST.edit && ST.edit.type === "tache" ? !val("e-heure") : coche("e-journee");
   const opts = journee ? RAPPELS_JOUR : RAPPELS_HEURE;
   const c = courant === undefined ? sel.value : (courant == null ? "" : String(courant));
   sel.innerHTML = opts.map(([k, l]) => `<option value="${k}">${l}</option>`).join("");
-  sel.value = opts.some(([k]) => k === c) ? c : (journee ? "" : "30");
+  sel.value = opts.some(([k]) => k === c) ? c : (journee ? "" : ST.edit && ST.edit.type === "tache" ? "10" : "30");
   if (courant === null) sel.value = "";
 }
 function majEditeur() {
@@ -235,7 +236,10 @@ function enregistrerEditeur() {
     Object.assign(rec, {date, heure, fin, dateFin, lieu: val("e-lieu").trim(), repete, rappel: cleanRappel(val("e-rappel")), statut: ""}, lireOptsRappel());
     D.config.dernierAgenda = parent;
   } else if (type === "tache") {
-    Object.assign(rec, {date: val("e-date"), statut: radio("e-statut") || "a-faire", rappel: cleanRappel(val("e-rappel")), heure: "", fin: "", repete: null}, lireOptsRappel());
+    const date = val("e-date"), heure = date ? val("e-heure") : "", fin = heure ? val("e-fin") : "";
+    if (val("e-heure") && !date) { erreurFeuille("Choisis aussi le jour.", "e-date"); return; }
+    if (fin && fin <= heure) { erreurFeuille("L’heure de fin doit être après le début.", "e-fin"); return; }
+    Object.assign(rec, {date, statut: radio("e-statut") || "a-faire", rappel: cleanRappel(val("e-rappel")), heure, fin, repete: null}, lireOptsRappel());
     if ($("#e-lie")) {
       const pour = val("e-lie"), i = pour.indexOf("@");
       rec.lie = i > 0 && S.N.has(pour.slice(0, i)) ? pour.slice(0, i) : "";
@@ -383,9 +387,8 @@ function feuilleApercu(p, o = {}) {
     return;
   }
   const l = apercuChangements(p.obj);
-  const LAB = {ajout: "Ajout", modif: "Modif", corbeille: "Corbeille", fichier: "Fichier", semaines: "Rythme", demandes: "Demandes", "réglages": "Réglages"};
   const envoi = ST.envoi;
-  ouvrirFeuille(`${tete(envoi ? "Envoi privé de Claude" : "Changements de Claude")}<div class="sheet-body">${envoi ? `<p class="muted" style="margin:0">Arrivé chiffré pour ton téléphone : personne d’autre n’a pu le lire.</p>` : ""}${l.length ? `<ul class="apercu">${l.map(x => `<li><b class="k-${x.k}">${LAB[x.k] || x.k}</b><span>${esc(x.t)}</span></li>`).join("")}</ul>` : `<p class="muted">Ce code ne change rien au tableau.</p>`}
+  ouvrirFeuille(`${tete(envoi ? "Envoi privé de Claude" : "Changements de Claude")}<div class="sheet-body">${envoi ? `<p class="muted" style="margin:0">Arrivé chiffré pour ton téléphone : personne d’autre n’a pu le lire.</p>` : ""}${l.length ? `<ul class="apercu">${l.map(x => `<li><b class="k-${x.k}">${LAB_CHANGE[x.k] || x.k}</b><span>${esc(x.t)}</span></li>`).join("")}</ul>` : `<p class="muted">Ce code ne change rien au tableau.</p>`}
     <p class="hint">Tu pourras annuler juste après.</p>${envoi ? `<div><button class="link danger" type="button" data-act="envoi-refuser" data-id="${esc(envoi)}">Refuser cet envoi</button></div>` : ""}</div><div class="sheet-actions"><button class="btn primary" type="button" data-act="appliquer-code"${l.length ? "" : " disabled"}>Appliquer</button><button class="btn" type="button" data-act="fermer">${envoi ? "Plus tard" : "Annuler"}</button></div>`, "apercu");
 }
 
@@ -430,7 +433,7 @@ function zoomVisionneuse(x, y) {
 
 /* ---------- nouveautés ---------- */
 function feuilleNouveautes() {
-  ouvrirFeuille(`${tete("Nouveautés")}<div class="sheet-body"><ul class="nouv">${NOUVEAUTES.map(x => `<li>${esc(x)}</li>`).join("")}</ul><p class="hint">Tableau ${esc(INFOS.version || VERSION_NOUVEAUTES)}</p></div><div class="sheet-actions"><button class="btn primary" type="button" data-act="fermer">OK</button></div>`, "nouveautes");
+  ouvrirFeuille(`${tete("Nouveautés")}<div class="sheet-body"><ul class="nouv">${NOUVEAUTES.map(x => `<li>${esc(x)}</li>`).join("")}</ul><p class="hint">Tableau ${esc(INFOS.version || VERSION_NOUVEAUTES)}</p></div><div class="sheet-actions"><button class="btn primary" type="button" data-act="nouveautes-ok">C’est noté</button><button class="btn" type="button" data-act="nouveautes-voir">Mode d’emploi</button></div>`, "nouveautes");
 }
 
 /* ---------- trajet (bloc ajouté par le planning) ---------- */

@@ -65,7 +65,7 @@ function majChrome() {
 }
 /* ---------- barre du pouce (au-dessus des onglets) : recherche et + sur l'accueil, affichage du planning ---------- */
 function dockAccueil() {
-  return `<div class="dock-in"><label class="dock-search"><span class="search-ico">${ICON.search}</span><input id="q" type="search" placeholder="Chercher dans le tableau" value="${esc(ST.q)}" autocomplete="off" enterkeyhint="search" aria-label="Chercher dans tout le tableau"></label><button class="dock-add" type="button" data-act="fab" aria-label="Ajouter">${ICON.plus}</button></div>`;
+  return `<div class="dock-in"><label class="dock-search"><span class="search-ico">${ICON.search}</span><input id="q" type="search" placeholder="Chercher" value="${esc(ST.q)}" autocomplete="off" enterkeyhint="search" aria-label="Chercher dans tout le tableau"></label><button class="dock-actu" type="button" data-act="actualiser" aria-label="Actualiser">${ICON.actualiser}</button><button class="dock-add" type="button" data-act="fab" aria-label="Ajouter">${ICON.plus}</button></div>`;
 }
 function dockPlanning() {
   return `<div class="dock-in"><div class="seg dock-seg" role="group" aria-label="Affichage">${["jour", "semaine", "mois", "liste"].map(x => `<button type="button" data-act="pl-vue" data-v="${x}" aria-pressed="${x === PL.vue}">${VUE_LABEL[x]}</button>`).join("")}</div><button class="dock-auj" type="button" data-act="pl-auj">Auj.</button><button class="dock-add" type="button" data-act="fab" aria-label="Nouvel événement">${ICON.plus}</button></div>`;
@@ -106,6 +106,7 @@ function render() {
     if (el) { try { el.focus({preventScroll: true}); if (sel && el.setSelectionRange) el.setSelectionRange(sel[0], sel[1]); } catch (e) { /* rien */ } }
   }
   majChrome();
+  brancherTirer();
   if (ST.route === "planning") { brancherGrille(); plDefiler(); }
   if (ST.route === "reglages") majChampsRappel(view, "p");
 }
@@ -212,13 +213,16 @@ function toggleTache(id, bouton) {
   if (!n) return;
   const fait = n.statut !== "fait";
   D.nodes[id] = Object.assign({}, n, {statut: fait ? "fait" : "a-faire"}, tampon());
+  // Coché par erreur : « Annuler » le remet tel quel.
+  const msg = fait ? {text: "Fait : " + (str(n.titre) || "sans titre"), action: {label: "Annuler", fn: () => { D.nodes[id] = n; sauver(); }}} : null;
   if (fait) vibrer("confirme");
   if (bouton && bouton.classList.contains("check") && fait && !mouvementReduit()) {
     bouton.classList.add("on", "pop");
-    const ligne = bouton.closest(".row");
+    const ligne = bouton.closest(".row,.g-row");
     if (ligne) ligne.classList.add("is-done");
-    setTimeout(() => sauver(), 280);
-  } else sauver();
+    ecrire();
+    setTimeout(() => sauver(msg), 280);
+  } else sauver(msg);
 }
 function epingler(id) {
   const n = D.nodes[id];
@@ -371,7 +375,7 @@ function verifierCode() {
 function appliquerCode() {
   const p = ST.apercu;
   if (!p) return;
-  const avant = JSON.stringify(D), envoi = ST.envoi;
+  const avant = JSON.stringify(D), envoi = ST.envoi, lignes = envoi && p.kind !== "full" ? apercuChangements(p.obj) : [];
   let resume;
   try { resume = p.kind === "full" ? restaurerComplet(p.obj) : appliquerChangements(p.obj); } catch (err) {
     D = JSON.parse(avant);
@@ -381,10 +385,11 @@ function appliquerCode() {
   }
   ST.draftImp = ""; ST.impErr = ""; ST.apercu = null; ST.envoi = null;
   // Envoi privé : noté comme appliqué (« Annuler » remet tout, y compris cette note : l'envoi sera reproposé).
-  if (envoi) { const c = reglagesEnvois(); c.vus = Object.assign({}, c.vus, {[envoi]: "applique"}); D.config.envois = c; ENV.recus = ENV.recus.filter(x => x.id !== envoi); }
+  if (envoi) { noterApplique(envoi, avant, lignes, resume); envoisVus(); ENV.recus = ENV.recus.filter(x => x.id !== envoi); }
   fermerFeuille();
   natif("attendreClaude", "0");
   sauver({text: resume, action: {label: "Annuler", fn: () => { D = JSON.parse(avant); sauver("Mise à jour annulée"); }}});
+  setTimeout(poserQuestion, 1200);
 }
 function envoyerPlantage() {
   const p = str(natif("dernierPlantage"));
@@ -554,6 +559,7 @@ window.Native = {
       } else if (type === "maj") recevoirMaj(d);
       else if (type === "maj-progres") progresMaj(d);
       else if (type === "maj-pret") majTelechargee(d);
+      else if (type === "page-pret") pageRefusee(d);
       else if (type === "aller") {
         const id = str(d.id);
         if (S.N.has(id)) { fermerFeuille(); fermerVisionneuse(); go("n:" + id); }
@@ -603,8 +609,8 @@ document.addEventListener("click", e => {
     case "eval": feuilleEval(id, t.dataset.eval); break;
     case "eval-suppr": armOr(t, () => enregistrerEval(true)); break;
     case "semaine": if (t.classList.contains("mo-alt")) marquerVu("mois-bande"); feuilleSemaine(t.dataset.lundi); break;
-    case "nouveautes-ok": D.config.nouveautesVues = VERSION_NOUVEAUTES; sauver(); break;
-    case "nouveautes-voir": D.config.nouveautesVues = VERSION_NOUVEAUTES; ecrire(); go("aide"); break;
+    case "nouveautes-ok": D.config.nouveautesVues = VERSION_NOUVEAUTES; fermerFeuille(); sauver(); break;
+    case "nouveautes-voir": D.config.nouveautesVues = VERSION_NOUVEAUTES; fermerFeuille(); ecrire(); go("aide"); break;
     case "nouveautes-revoir": feuilleNouveautes(); break;
     case "astuces-revoir": D.config.vu = {}; sauver("Les astuces s’afficheront de nouveau"); break;
     case "astuce-ok": {
@@ -631,9 +637,20 @@ document.addEventListener("click", e => {
       break;
     }
     case "pl-auj": plAujourdhui(); break;
-    case "tache-nouvelle": feuilleTache(t.dataset.date != null ? {date: t.dataset.date} : {}); break;
+    case "actualiser": vibrer(); actualiser(); break;
+    case "g-aller": allerPeriode(t.dataset.v); break;
+    case "g-tout": ST.gardeTout = true; { const hb = $("#home-body"); if (hb) hb.innerHTML = corpsAccueil(); } break;
+    case "t-quand": feuilleQuand(id); break;
+    case "q-choix": placerTache(ST.quand, t.dataset.v, t.dataset.h); break;
+    case "t-reporter": reporterRetards(); break;
+    case "t-liste": { if (TF.listes.has(id)) TF.listes.delete(id); else TF.listes.add(id); const tb = $("#t-body"); if (tb) tb.innerHTML = corpsTaches(); break; }
+    case "pr-date": choisirEcheance(t.dataset.v); break;
+    case "envois-vus": envoisVus(); sauver(); break;
+    case "envois-annuler": annulerEnvois(str(t.dataset.ids).split(",").filter(Boolean)); break;
+    case "page-retirer": armOr(t, () => natif("pageRetirer")); break;
+    case "tache-nouvelle": feuilleTache(t.dataset.date != null ? {date: t.dataset.date, soir: t.dataset.soir === "1"} : {}); break;
     case "tache-pour": feuilleTache({lie: id, lieDate: t.dataset.date || ""}); break;
-    case "t-date": choisirDateTache(t.dataset.v); if (ST.edit) ST.edit.dateTouchee = true; break;
+    case "t-date": choisirDateTache(t.dataset.v, t.dataset.h || ""); if (ST.edit) ST.edit.dateTouchee = true; break;
     case "t-filtre": filtrerTaches(t.dataset.v); break;
     case "preparer": feuillePreparer(id); break;
     case "prop-plan": feuillePlanExamen(id); break;
@@ -687,7 +704,6 @@ document.addEventListener("click", e => {
     case "maj-installer": installerMaj(); break;
     case "maj-plus-tard": plusTardMaj(); break;
     case "maj-autoriser": autoriserMaj(); break;
-    case "voir-nouveau": ST.toutNouveau = !ST.toutNouveau; { const hb = $("#home-body"); if (hb) hb.innerHTML = corpsAccueil(); } break;
     case "pl-ouvrir-jour": PL.jour = t.dataset.date; if (PL.vue === "jour") render(); else plVue("jour"); break;
     case "pl-creneau": if (e.target === t) { marquerVu("grille-creneau"); plCreneau(t, e.clientY); } break;
     case "vw-fermer": fermerVisionneuse(); break;
@@ -767,8 +783,17 @@ document.addEventListener("change", e => {
   else if (id === "r-delai") { natif("verrouReglages", JSON.stringify({delai: Number(el.value) || 0})); toast("Enregistré"); }
   else if (id === "r-edt-auto") { majReglagesEdt({auto: el.checked}); sauver(el.checked ? "L’emploi du temps sera vérifié à chaque ouverture" : "Plus de vérification automatique de l’emploi du temps"); }
   else if (id === "r-envois-auto") { const c = reglagesEnvois(); c.auto = el.checked; enregistrerEnvois(c); toast(el.checked ? "L’appli regardera s’il y a un envoi" : "Plus de vérification des envois"); }
+  else if (id === "r-envois-direct") { const c = reglagesEnvois(); c.direct = el.checked; enregistrerEnvois(c); toast(el.checked ? "Les petites infos s’ajouteront toutes seules" : "Chaque envoi attendra ton accord"); }
   else if (id === "t-pour") majLienTache();
-  else if (id === "t-date") { choisirDateTache(el.value); if (ST.edit) ST.edit.dateTouchee = true; }
+  else if (id === "t-date" || id === "t-heure") { majDateTache(); if (ST.edit) ST.edit.dateTouchee = true; }
+  else if (id === "t-rappel") { if (ST.edit) ST.edit.rappelTouche = true; }
+  else if (id === "e-heure" && ST.edit && ST.edit.type === "tache") { remplirRappels(); majEditeur(); }
+  else if (el.name === "pr-fois") choisirFois(Number(el.value) || 1);
+  else if (el.name === "pr-duree") choisirDureePrep(Number(el.value) || 30);
+  else if (el.name === "pr-jour") choisirJourPrep(el.value, el.checked);
+  else if (id === "pr-date") choisirEcheance(el.value);
+  else if (id === "pr-rappel") { if (ST.prep) ST.prep.rappel = el.checked; }
+  else if (el.dataset.seance != null && ST.prep) { const x = ST.prep.choix[Number(el.dataset.seance)]; if (x) { x.heure = HEURE_RE.test(el.value) ? el.value : ""; x.main = true; } }
   else if (id === "t-dossier") { if (ST.edit) ST.edit.dossierTouche = true; }
   else if (id === "r-debut") { D.config.debutJour = Number(el.value) || 7; sauver("Enregistré"); }
   else if (id === "r-weekend") { D.config.weekend = el.value; sauver("Enregistré"); }
@@ -808,6 +833,7 @@ document.addEventListener("submit", e => {
   else if (id === "f-plan") enregistrerPlan();
   else if (id === "f-tache") enregistrerTache();
   else if (id === "f-preparer") enregistrerPreparer();
+  else if (id === "f-quand") enregistrerQuand();
 });
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") { if (!$("#sheet").hidden) fermerFeuille(); else if (!$("#viewer").hidden) fermerVisionneuse(); }
@@ -965,6 +991,7 @@ document.addEventListener("visibilitychange", () => {
 function init() {
   $$("[data-icon]").forEach(el => { el.innerHTML = ICON[el.dataset.icon] || ""; });
   $("#fab").innerHTML = ICON.plus;
+  initTirer();
   // Code d'accès : rien n'est lu avant le bon code (ou l'empreinte) ; Android refuse d'ailleurs de donner le tableau.
   const ev = verrouPossible() ? etatVerrou() : {};
   if (ev.verrouille) { natif("pret"); montrerVerrou(ev); return; }
@@ -979,9 +1006,11 @@ function demarrer() {
   render();
   natif("pret");
   programmerRappels();
-  setTimeout(verifierMajAuto, 2500);
-  setTimeout(verifierEnvoisAuto, 4000);
-  setTimeout(verifierEdtAuto, 5500);
+  // À l'ouverture, tout se met à jour tout seul : d'abord ce que Claude a envoyé, puis l'appli, puis l'emploi du temps.
+  setTimeout(verifierEnvoisAuto, 700);
+  setTimeout(verifierMajAuto, 1800);
+  setTimeout(verifierEdtAuto, 3000);
+  setTimeout(poserQuestion, 2500);
   if (verrouPossible() && etatVerrou().actif) natif("verrouReglages", JSON.stringify({prenom: str(D.config.prenom)}));
   if (pack && pack.ajouts) {
     const avant = pack.avant, ids = pack.ids;

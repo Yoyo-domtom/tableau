@@ -164,7 +164,8 @@ function grille(jours, par, hh) {
         h += `<button class="ev trajet${court ? " court" : ""}${etroit ? " etroit" : ""}${passe ? " passe" : ""}" type="button" style="top:${haut}px;height:${ht}px;left:calc(${gauche}% + ${marge}px);width:calc(${w}% - ${2 * marge}px);z-index:${1 + o.col}" data-act="trajet" data-date="${o.date}" aria-label="${esc(o.n.titre + ", " + fmtPlage(o))}"><span class="ev-t">${ICON.train}${etroit ? "" : `<span>${esc(o.n.titre)}</span>`}</span>${court || etroit ? "" : `<span class="ev-m">${esc(meta)}</span>`}</button>`;
         continue;
       }
-      h += `<button class="ev c-${couleurDe(o.n)}${court ? " court" : ""}${etroit ? " etroit" : ""}${passe ? " passe" : ""}" type="button" style="top:${haut}px;height:${ht}px;left:calc(${gauche}% + ${marge}px);width:calc(${w}% - ${2 * marge}px);z-index:${2 + o.col}" data-occ="${esc(o.cle)}" aria-label="${esc(o.n.titre + ", " + fmtPlage(o))}"><span class="ev-t">${esc(o.n.titre || "Sans titre")}</span>${court ? "" : `<span class="ev-m">${esc(meta)}</span>`}</button>`;
+      const fait = o.tache && o.n.statut === "fait";
+      h += `<button class="ev c-${couleurDe(o.n)}${o.tache ? " tache" : ""}${fait ? " fait" : ""}${court ? " court" : ""}${etroit ? " etroit" : ""}${passe ? " passe" : ""}" type="button" style="top:${haut}px;height:${ht}px;left:calc(${gauche}% + ${marge}px);width:calc(${w}% - ${2 * marge}px);z-index:${2 + o.col}" data-occ="${esc(o.cle)}" aria-label="${esc((o.tache ? "À faire : " : "") + o.n.titre + ", " + fmtPlage(o))}"><span class="ev-t">${o.tache && !etroit ? ICON.tache : ""}${esc(o.n.titre || "Sans titre")}</span>${court ? "" : `<span class="ev-m">${esc(meta)}</span>`}</button>`;
     }
     h += `</div>`;
   }

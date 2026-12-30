@@ -12,10 +12,15 @@ en base64 (X.509), ou un fichier qui la contient. Seul le téléphone qui a la c
 l'envoi : RSA-OAEP (SHA-256, MGF1 SHA-1) pour une clé AES-256 tirée au hasard, AES-GCM pour le code, l'identifiant
 de l'envoi en données associées. Rien de lisible n'est écrit dans le dépôt : ni le code, ni un résumé.
 
-Ensuite : pousser sur main. La publication copie envois/ sur le site ; l'appli y regarde à l'ouverture
-(Paramètres › Sécurité › Vérifier pour ne pas attendre), montre les changements, et Nathan les applique.
+Ensuite : pousser sur main. La publication copie envois/ sur le site ; l'appli y regarde à l'ouverture ou quand on
+l'actualise. Depuis la 3.0, un petit envoi s'applique tout seul (l'accueil dit ce qui a changé, « Annuler » remet comme avant) ;
+un gros envoi (plus de 60 changements, plus de 5 éléments à la corbeille) ou un envoi avec "demander": true attend le bouton
+« Mettre à jour ».
+
+Champs récents : un envoi qui utilise « preparer » ou une tâche avec une heure a besoin de la page 3.0 (code 12). Le script le
+note dans l'index : une appli plus ancienne attend d'être à jour avant de le prendre. --page N force un autre minimum.
 """
-import argparse, base64, datetime, hashlib, json, mimetypes, os, secrets, sys
+import argparse, base64, datetime, hashlib, json, mimetypes, os, secrets, sys, time
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -23,7 +28,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 RACINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOSSIER = os.path.join(RACINE, "envois")
-GARDER = 20
+GARDER = 40
+PAGE_30 = 12  # app/assets/version.json : première page qui connaît « preparer » et l'heure des tâches
 MAX_FICHIERS = 12 * 1024 * 1024
 
 
@@ -76,6 +82,7 @@ def chiffrer(cle, cle_id, envoi_id, clair):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--cle", required=True, help="clé publique du téléphone (base64) ou fichier qui la contient")
+    p.add_argument("--page", type=int, default=0, help="code de page minimum (app/assets/version.json) ; calculé tout seul sinon")
     p.add_argument("code", help="fichier JSON du code (format tableau-changes)")
     a = p.parse_args()
     brut = open(a.code, encoding="utf-8").read()
@@ -86,7 +93,13 @@ def main():
     if not isinstance(code, dict) or code.get("format") != "tableau-changes":
         sys.exit("Le code doit commencer par {\"format\":\"tableau-changes\", …}")
     nb_fichiers = joindre_fichiers(code)
+    recents = any(isinstance(n, dict) and (n.get("preparer") or (n.get("type") == "tache" and n.get("heure"))) for n in code.get("nodes") or [])
+    page = max(a.page, PAGE_30 if recents else 0)
     cle, cle_id = lire_cle(a.cle)
+    # L'identifiant donne l'ordre des envois : deux dans la même seconde seraient mélangés.
+    deja = {f[:15] for f in os.listdir(DOSSIER)} if os.path.isdir(DOSSIER) else set()
+    while datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S") in deja:
+        time.sleep(0.2)
     maintenant = datetime.datetime.now(datetime.timezone.utc)
     envoi_id = maintenant.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
     env = chiffrer(cle, cle_id, envoi_id, json.dumps(code, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
@@ -100,16 +113,18 @@ def main():
     except (OSError, ValueError):
         index = {"envois": []}
     liste = [e for e in index.get("envois", []) if isinstance(e, dict) and e.get("id") != envoi_id]
-    liste.insert(0, {"id": envoi_id, "date": env["date"], "cle": cle_id, "fichier": "envois/" + nom})
+    entree = {"id": envoi_id, "date": env["date"], "cle": cle_id}
+    entree.update({"page": page, "chemin": "envois/" + nom} if page else {"fichier": "envois/" + nom})
+    liste.insert(0, entree)
     for vieux in liste[GARDER:]:
         try:
-            os.remove(os.path.join(RACINE, vieux["fichier"]))
+            os.remove(os.path.join(RACINE, vieux.get("chemin") or vieux["fichier"]))
         except (OSError, KeyError):
             pass
     index = {"format": "tableau-envois", "version": 1, "envois": liste[:GARDER]}
     with open(chemin_index, "w", encoding="utf-8") as f:
         json.dump(index, f, ensure_ascii=False, indent=1)
-    print(f"Envoi {envoi_id} pour la clé {cle_id} : envois/{nom} ({len(code.get('nodes', []))} éléments{f", {nb_fichiers} fichier(s)" if nb_fichiers else ""}). Pousser sur main pour le publier.")
+    print(f"Envoi {envoi_id} pour la clé {cle_id} : envois/{nom} ({len(code.get('nodes', []))} éléments{f", {nb_fichiers} fichier(s)" if nb_fichiers else ""}{f", page {page} au moins" if page else ""}). Pousser sur main pour le publier.")
 
 
 if __name__ == "__main__":

@@ -11,6 +11,8 @@ function natif(nom, ...args) {
 }
 let INFOS = {};
 try { INFOS = JSON.parse(natif("infos") || "{}") || {}; } catch (e) { INFOS = {}; }
+// 3.0 : la page peut être plus récente que l'APK ; c'est son nom que Nathan voit partout.
+if (INFOS.pageNom) INFOS.version = INFOS.pageNom;
 
 /* ---------- journal d'erreurs (joint aux envois à Claude) ---------- */
 let ERREURS = [];
@@ -30,7 +32,7 @@ const STATUT_LABEL = {"a-faire": "À faire", "en-cours": "En cours", "fait": "Fa
 const WIRES = ["marron", "noir", "gris", "bleu", "vertjaune", "violet", "rouge"];
 const WIRE_LABEL = {marron: "Marron", noir: "Noir", gris: "Gris", bleu: "Bleu", vertjaune: "Vert-jaune", violet: "Violet", rouge: "Rouge"};
 const SEMAINES = {ecole: "École", entreprise: "Entreprise", conges: "Congés", examens: "Examens"};
-const NODE_KEYS = ["parent", "type", "titre", "texte", "info", "date", "heure", "fin", "dateFin", "lieu", "statut", "couleur", "ordre", "corbeille", "epingle", "rappel", "rappelMode", "rappelDuree", "rappelFois", "rappelEcart", "repete", "evaluations", "lie", "lieDate", "edt"];
+const NODE_KEYS = ["parent", "type", "titre", "texte", "info", "date", "heure", "fin", "dateFin", "lieu", "statut", "couleur", "ordre", "corbeille", "epingle", "rappel", "rappelMode", "rappelDuree", "rappelFois", "rappelEcart", "repete", "evaluations", "lie", "lieDate", "preparer", "edt"];
 const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HEURE_RE = /^\d{2}:\d{2}$/;
@@ -83,6 +85,13 @@ function cleanRappel(v) {
   const n = Number(v);
   return isFinite(n) && n >= 0 ? Math.round(n) : null;
 }
+/** 3.0 : « à préparer » : l'appli demande pour quand, en combien de fois et quels jours. true, ou des valeurs à proposer :
+    {fois, duree en minutes, pour: id d'un rendez-vous régulier (ses prochaines dates sont proposées comme échéance)}. */
+function cleanPreparer(v) {
+  if (!v) return null;
+  const o = typeof v === "object" ? v : {};
+  return {fois: entreOuNul(o.fois, 1, 6) || 0, duree: entreOuNul(o.duree, 10, 240) || 0, pour: ID_RE.test(str(o.pour)) ? o.pour : ""};
+}
 function cleanNode(id, v) {
   return {
     id,
@@ -108,6 +117,7 @@ function cleanNode(id, v) {
     // 2.5 : une tâche peut être « pour » un cours ou un contrôle (id de l'événement, date de l'occurrence).
     lie: ID_RE.test(str(v.lie)) ? v.lie : "",
     lieDate: DATE_RE.test(str(v.lieDate)) ? v.lieDate : "",
+    preparer: cleanPreparer(v.preparer),
     // 2.7 : cours tenu à jour par l'emploi du temps de la fac (identifiant du cours dans le calendrier iCal).
     edt: str(v.edt).slice(0, 300),
     cree: str(v.cree), maj: str(v.maj), majPar: str(v.majPar)
@@ -280,10 +290,11 @@ const dossiersVisibles = (excl = new Set()) => [...S.vis].map(i => S.N.get(i)).f
 const remarquesEnAttente = () => S.R.filter(r => r.statut !== "traitee").sort((a, b) => b.cree.localeCompare(a.cree));
 
 /* ---------- planning : occurrences ---------- */
+/** Une tâche peut avoir une heure (3.0) : elle a alors sa place dans la grille du planning, sinon elle vaut pour la journée. */
 function occ(n, date) {
-  const journee = n.type === "tache" || !n.heure;
+  const journee = !n.heure;
   const s = journee ? 0 : toMin(n.heure);
-  let e = journee ? 0 : (n.fin ? toMin(n.fin) : s + 60);
+  let e = journee ? 0 : (n.fin ? toMin(n.fin) : s + (n.type === "tache" ? 30 : 60));
   if (!journee && e <= s) e = Math.min(s + 60, 24 * 60);
   return {n, date, journee, s, e, cle: n.id + "@" + date, tache: n.type === "tache"};
 }
@@ -379,7 +390,8 @@ function tachesUrgentes() {
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 function fmtPlage(o) {
-  if (o.journee) return o.tache ? "À rendre" : "Toute la journée";
+  if (o.journee) return o.tache ? "À faire" : "Toute la journée";
+  if (o.tache && !o.n.fin) return fmtMin(o.s);
   return fmtMin(o.s) + " – " + fmtMin(o.e);
 }
 function resumeRepetition(n) {
@@ -435,7 +447,7 @@ function envoyerRappels() {
     const op = optsRappel(n);
     const base = (o.journee ? instant(o.date, 8 * 60) : instant(o.date, o.s)) - n.rappel * 60000;
     const quand = cap(relDayDepuis(o.date, base));
-    const texte = o.tache ? "À rendre " + quand.toLowerCase() : [quand + (o.journee ? "" : " · " + fmtPlage(o)), n.lieu].filter(Boolean).join(" · ");
+    const texte = o.tache && o.journee ? "À faire " + quand.toLowerCase() : [quand + (o.journee ? "" : " · " + fmtPlage(o)), n.lieu].filter(Boolean).join(" · ");
     const fois = Math.max(1, Math.min(10, op.fois || 1));
     for (let k = 0; k < fois; k++) {
       const at = base + k * (op.ecart || 10) * 60000;
@@ -523,9 +535,9 @@ const POUR_CLAUDE = "Réponds avec un seul bloc JSON qui commence par {\"format\
   + "nodes (éléments à créer ou modifier : id + seulement les champs à écrire), corbeille (ids), fichiers ([{id, parent, nom}] pour ranger ou renommer), "
   + "semaines ({\"AAAA-MM-JJ du lundi\": \"ecole\"|\"entreprise\"|\"conges\"|\"examens\"|\"\"}), remarques ([{id, statut:\"traitee\", reponse}]). "
   + "Champs d’un élément : parent (id du dossier ou \"root\"), type (dossier|note|tache|evenement), titre, texte (markdown simple, « - [ ] » pour une case), info, "
-  + "date (AAAA-MM-JJ), heure et fin (HH:MM), dateFin (événement sur plusieurs jours), lieu, statut (a-faire|en-cours|fait), couleur (marron|noir|gris|bleu|vertjaune|violet|rouge), "
+  + "date (AAAA-MM-JJ), heure et fin (HH:MM ; aussi pour une tâche à faire à une heure précise), dateFin (événement sur plusieurs jours), lieu, statut (a-faire|en-cours|fait), couleur (marron|noir|gris|bleu|vertjaune|violet|rouge), "
   + "rappel (minutes avant, -1 pour aucun), rappelMode (discret|vibreur|sonnerie|alarme), rappelDuree (secondes de sonnerie ou vibration en boucle, 0 = une fois), rappelFois (nombre de rappels), rappelEcart (minutes entre deux rappels), repete ({freq: jour|semaine|mois, intervalle, jours [1=lundi…7], jusqua, sauf [dates], semaines: ecole|entreprise}), "
-  + "evaluations ([{titre, note, sur, coef, date}]), epingle, lie (tâche : id du cours ou du contrôle pour lequel elle est à faire) et lieDate (AAAA-MM-JJ de cette occurrence). Nouvel id : minuscules, chiffres et tirets. "
+  + "evaluations ([{titre, note, sur, coef, date}]), epingle, lie (tâche : id du cours ou du contrôle pour lequel elle est à faire) et lieDate (AAAA-MM-JJ de cette occurrence), preparer (tâche ou événement : true, ou {fois, duree en minutes, pour: id d’un rendez-vous régulier} ; l’appli demande alors pour quand s’il n’a pas de date, en combien de fois et quels jours le préparer, et crée les séances). Nouvel id : minuscules, chiffres et tirets. "
   + "Si « cle » est présent, le code peut aussi arriver en envoi privé : chiffré pour cette clé (outils/envoyer.py du dépôt de l’appli) et publié sur le site, l’appli le récupère toute seule. « envois » dit ce que Nathan en a fait. "
   + "Dans un envoi privé seulement : nouveauxFichiers ([{nom, type, parent, contenu en base64}]) ajoute des PDF ou des photos, rangés dans parent. "
   + "« edt » : état de l’emploi du temps de la fac relié par lien iCal ; l’appli tient elle-même à jour les cours edt-… et ceux qui ont un champ edt (déplacements, salles, annulations), à partir d’aujourd’hui.";
@@ -546,6 +558,7 @@ function compactNode(n) {
       o.repete = r;
       continue;
     }
+    if (k === "preparer") { o.preparer = v.fois || v.duree || v.pour ? {fois: v.fois || undefined, duree: v.duree || undefined, pour: v.pour || undefined} : true; continue; }
     if (k === "evaluations") { o.evaluations = v.map(e => ({titre: e.titre, note: e.note, sur: e.sur, coef: e.coef, date: e.date || undefined})); continue; }
     o[k] = v;
   }
@@ -638,17 +651,18 @@ function coerce(k, v) {
   if (k === "rappelMode") return MODES_RAPPEL[v] ? v : "";
   if (k === "lie") return ID_RE.test(str(v)) ? str(v) : "";
   if (k === "lieDate") return DATE_RE.test(str(v)) ? str(v) : "";
+  if (k === "preparer") return cleanPreparer(v);
   if (k === "edt") return str(v).slice(0, 300);
   return str(v);
 }
-const blankNode = now => ({parent: "root", type: "note", titre: "", texte: "", info: "", date: "", heure: "", fin: "", dateFin: "", lieu: "", statut: "", couleur: "", ordre: 0, corbeille: false, epingle: false, rappel: null, rappelMode: "", rappelDuree: null, rappelFois: null, rappelEcart: null, repete: null, evaluations: [], lie: "", lieDate: "", edt: "", cree: now, maj: now, majPar: ""});
+const blankNode = now => ({parent: "root", type: "note", titre: "", texte: "", info: "", date: "", heure: "", fin: "", dateFin: "", lieu: "", statut: "", couleur: "", ordre: 0, corbeille: false, epingle: false, rappel: null, rappelMode: "", rappelDuree: null, rappelFois: null, rappelEcart: null, repete: null, evaluations: [], lie: "", lieDate: "", preparer: null, edt: "", cree: now, maj: now, majPar: ""});
 const titreDe = id => { const n = D.nodes[id]; return n ? (str(n.titre) || "Sans titre") : id; };
 function apercuChangements(c) {
   const l = [];
   for (const n of (Array.isArray(c.nodes) ? c.nodes : [])) {
     if (!n || !ID_RE.test(str(n.id))) continue;
-    if (D.nodes[n.id]) l.push({k: "modif", t: titreDe(n.id) + " · " + Object.keys(n).filter(k => k !== "id").map(k => k === "repete" ? "répétition" : k).join(", ")});
-    else if (str(n.titre).trim()) l.push({k: "ajout", t: str(n.titre) + (n.parent && D.nodes[n.parent] ? " → " + pathLabel(n.parent) : (n.date ? " · " + F_DAY.format(pd(n.date)) : ""))});
+    if (D.nodes[n.id]) l.push({k: "modif", id: n.id, t: titreDe(n.id) + " · " + Object.keys(n).filter(k => k !== "id").map(k => ({repete: "répétition", preparer: "à préparer", lie: "lien", lieDate: "date du lien", heure: "heure", fin: "heure de fin"}[k] || k)).join(", ")});
+    else if (str(n.titre).trim()) l.push({k: "ajout", id: n.id, t: str(n.titre) + (n.parent && D.nodes[n.parent] ? " → " + pathLabel(n.parent) : (n.date ? " · " + F_DAY.format(pd(n.date)) : ""))});
   }
   for (const id of (Array.isArray(c.corbeille) ? c.corbeille : [])) if (D.nodes[str(id)]) l.push({k: "corbeille", t: titreDe(str(id))});
   for (const f of (Array.isArray(c.fichiers) ? c.fichiers : [])) {

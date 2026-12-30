@@ -70,6 +70,8 @@ public class MainActivity extends Activity {
 
     private WebView web;
     private SharedPreferences prefs;
+    /** 3.0 : dossier de la page venue du site, ou null pour celle de l'APK (assets/). */
+    private volatile File pageSite = null;
     private boolean pagePrete = false;
     private final ArrayList<String> enAttente = new ArrayList<String>();
     /** Code d'accès : l'appli est fermée tant que le bon code (ou l'empreinte) n'a pas été donné. */
@@ -108,8 +110,40 @@ public class MainActivity extends Activity {
             @Override
             public void run() { MiseAJour.nettoyerSiAJour(getApplicationContext()); }
         }).start();
-        web.loadUrl(BASE + "assets/index.html");
+        ouvrirPage();
         if (etat == null) traiterIntent(getIntent());
+    }
+
+    /** Charge la page : celle du site si elle est là et bonne, sinon celle de l'APK. */
+    private void ouvrirPage() {
+        pageSite = PageSite.ouvrir(this);
+        pagePrete = false;
+        web.loadUrl(BASE + "assets/index.html");
+        if (pageSite != null) web.postDelayed(chien, 15000);
+    }
+
+    /** Une page venue du site qui ne répond pas laisse la place à celle de l'APK. */
+    private final Runnable chien = new Runnable() {
+        @Override
+        public void run() {
+            if (web == null || pagePrete || pageSite == null || !visible) return;
+            abandonnerPage(true);
+        }
+    };
+    private boolean visible = false;
+
+    /** Retour à la page de l'APK ; echec : cette version ne sera plus proposée toute seule. */
+    private void abandonnerPage(boolean echec) {
+        int code = 0;
+        if (echec && pageSite != null) {
+            try { code = Integer.parseInt(pageSite.getName().substring(1)); } catch (Exception ignored) { }
+        }
+        pageSite = null;
+        PageSite.oublier(this, code);
+        web.removeCallbacks(chien);
+        web.clearCache(true);
+        ouvrirPage();
+        if (echec) Toast.makeText(this, "La nouvelle version n’a pas démarré : la précédente est revenue.", Toast.LENGTH_LONG).show();
     }
 
     @Override
@@ -123,7 +157,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        visible = true;
         verifierVerrouRetour();
+        if (web != null && !pagePrete && pageSite != null) {
+            web.removeCallbacks(chien);
+            web.postDelayed(chien, 15000);
+        }
     }
 
     /** Au retour dans l'appli : verrouillée si elle est restée ailleurs plus longtemps que le délai choisi. */
@@ -147,6 +186,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        visible = false;
+        if (!pagePrete && pageSite != null) PageSite.essaiInterrompu(this);
         if (Securite.actif(this) && !verrouille) {
             quitte = SystemClock.elapsedRealtime();
             voile(true);
@@ -229,7 +270,8 @@ public class MainActivity extends Activity {
             if (chemin.startsWith("/assets/")) {
                 String nom = chemin.substring(8);
                 if (nom.contains("..")) return vide(404, "Not Found");
-                InputStream in = getAssets().open(nom);
+                File page = pageSite, f = page == null ? null : new File(page, nom);
+                InputStream in = f != null && f.isFile() ? new FileInputStream(f) : getAssets().open(nom);
                 return reponse(mimeAsset(nom), in, "no-cache");
             }
             List<String> seg = u.getPathSegments();
@@ -654,6 +696,8 @@ public class MainActivity extends Activity {
                 public void run() {
                     pagePrete = true;
                     if (web == null) return;
+                    web.removeCallbacks(chien);
+                    if (pageSite != null) PageSite.demarree(MainActivity.this);
                     for (String js : enAttente) web.evaluateJavascript(js, null);
                     enAttente.clear();
                 }
@@ -666,8 +710,10 @@ public class MainActivity extends Activity {
             try {
                 PackageInfo p = getPackageManager().getPackageInfo(getPackageName(), 0);
                 o.put("version", p.versionName);
+                o.put("apk", p.versionName);
                 o.put("code", p.versionCode);
                 o.put("maj", true);
+                PageSite.decrire(MainActivity.this, pageSite, o);
                 o.put("android", Build.VERSION.RELEASE);
                 o.put("sdk", Build.VERSION.SDK_INT);
                 o.put("appareil", Build.MANUFACTURER + " " + Build.MODEL);
@@ -792,6 +838,101 @@ public class MainActivity extends Activity {
                 o.put("telecharge", MiseAJour.apk(MainActivity.this).exists());
             } catch (Exception ignored) { }
             return o.toString();
+        }
+
+        /**
+         * 3.0 : prend la nouvelle page sur le site (contrôlée comme un APK : empreinte et signature de l'appli), puis la recharge.
+         * Avancement dans "maj-progres" ; en cas d'échec, "page-pret" {ok: false, erreur}. En cas de réussite, la page redémarre.
+         */
+        @JavascriptInterface
+        public void pageInstaller(final String adresse, final String sha256, final String signature) {
+            if (verrouille || majEnCours) return;
+            majEnCours = true;
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    JSONObject o = new JSONObject();
+                    boolean ok = false;
+                    try {
+                        if (!MiseAJour.adresseValide(adresse)) throw new java.io.IOException("adresse");
+                        PageSite.installer(getApplicationContext(), adresse, sha256, signature, new MiseAJour.Suivi() {
+                            @Override
+                            public void progres(long fait, long total) {
+                                try {
+                                    JSONObject p = new JSONObject();
+                                    p.put("fait", fait);
+                                    p.put("total", total);
+                                    versPage("maj-progres", p);
+                                } catch (Exception ignored) { }
+                            }
+                        });
+                        ok = true;
+                    } catch (Throwable e) {
+                        try {
+                            o.put("ok", false);
+                            o.put("erreur", MiseAJour.raison(e));
+                        } catch (Exception ignored) { }
+                    } finally {
+                        majEnCours = false;
+                    }
+                    if (!ok) {
+                        versPage("page-pret", o);
+                        return;
+                    }
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (web == null) return;
+                            web.clearCache(true);
+                            ouvrirPage();
+                        }
+                    });
+                }
+            }).start();
+        }
+
+        /** 3.0 : le tableau tel qu'il était juste avant la dernière mise à jour de la page (vide s'il n'y en a pas). */
+        @JavascriptInterface
+        public String avantMaj() {
+            if (verrouille) return "";
+            String s = Stockage.lire(Stockage.avantMaj(MainActivity.this));
+            return s == null ? "" : s;
+        }
+
+        /** 3.0 : lit une adresse https pour la page (4 Mo au plus) ; réponse dans Native.recevoir("adresse", {cle, ok, texte | erreur}). */
+        @JavascriptInterface
+        public void lireAdresse(final String cle, final String adresse) {
+            if (verrouille) return;
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    JSONObject o = new JSONObject();
+                    try {
+                        o.put("cle", cle);
+                        if (!MiseAJour.adresseValide(adresse)) throw new java.io.IOException("adresse");
+                        o.put("texte", MiseAJour.lireTexte(adresse, 4 * 1024 * 1024));
+                        o.put("ok", true);
+                    } catch (Throwable e) {
+                        try {
+                            o.put("ok", false);
+                            o.put("erreur", MiseAJour.raison(e));
+                        } catch (Exception ignored) { }
+                    }
+                    versPage("adresse", o);
+                }
+            }).start();
+        }
+
+        /** 3.0 : revient à la page livrée avec l'APK (Paramètres › Mises à jour). */
+        @JavascriptInterface
+        public void pageRetirer() {
+            if (verrouille) return;
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (web != null && pageSite != null) abandonnerPage(false);
+                }
+            });
         }
 
         /** Partage du texte et de fichiers (liste JSON de {fichier, nom}) vers une autre appli. */
