@@ -84,7 +84,7 @@ function ligneGarde(o, opt = {}) {
   const n = o.n, fait = o.tache && n.statut === "fait", meta = metaGarde(o);
   const quand = opt.quand != null ? opt.quand : (o.journee ? "" : fmtMin(o.s));
   const corps = `<span class="row-main"><span class="row-title">${esc(n.titre || "Sans titre")}</span>${meta ? `<span class="row-meta">${esc(meta)}</span>` : ""}</span>${isFresh(n) ? tagClaude(n) : ""}${quand ? `<span class="g-quand${opt.tard ? " tard" : ""}">${esc(quand)}</span>` : ""}`;
-  if (o.tache) return `<div class="g-row${fait ? " is-done" : ""}"><button class="check${fait ? " on" : ""}" type="button" data-act="toggle" data-id="${esc(n.id)}" aria-pressed="${fait}" aria-label="${fait ? "Remettre à faire" : "Marquer comme fait"} : ${esc(n.titre)}">${ICON.check}</button><button class="g-lien" type="button" data-go="n:${esc(n.id)}">${corps}</button>${opt.placer ? `<button class="btn sm g-placer" type="button" data-act="t-quand" data-id="${esc(n.id)}">Quand ?</button>` : ""}</div>`;
+  if (o.tache) return `<div class="g-row${fait ? " is-done" : ""}"><button class="check${fait ? " on" : ""}" type="button" data-act="toggle" data-id="${esc(n.id)}" aria-pressed="${fait}" aria-label="${fait ? "Remettre à faire" : "Marquer comme fait"} : ${esc(n.titre)}">${ICON.check}</button><button class="g-lien" type="button" data-go="n:${esc(n.id)}">${corps}</button>${!opt.placer ? "" : n.preparer && !tachesDe(n.id).length ? `<button class="btn sm g-placer" type="button" data-act="preparer" data-id="${esc(n.id)}">Organiser</button>` : `<button class="btn sm g-placer" type="button" data-act="t-quand" data-id="${esc(n.id)}">Quand ?</button>`}</div>`;
   return `<button class="g-row g-ev c-${couleurDe(n)}" type="button" data-occ="${esc(o.cle)}"><span class="g-fil" aria-hidden="true"></span><span class="g-lien">${corps}</span></button>`;
 }
 /** Plusieurs jours : une colonne avec le jour, les lignes à droite. */
@@ -185,8 +185,9 @@ function aOrganiser() {
   }
   return l.filter(x => x.k !== "cours").concat(tachesAPlacer(vus), l.filter(x => x.k === "cours"));
 }
-function blocOrganiser(max = 99) {
-  const l = aOrganiser();
+/** sansPlacer : dans l'onglet À faire, les tâches sans date ont déjà leur « Quand ? » plus bas. */
+function blocOrganiser(max = 99, sansPlacer = false) {
+  const l = aOrganiser().filter(x => !sansPlacer || x.k !== "date");
   if (!l.length) return "";
   const t = today();
   const lignes = l.slice(0, max).map(x => {

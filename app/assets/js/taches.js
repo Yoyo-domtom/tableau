@@ -58,7 +58,7 @@ function corpsTaches() {
   for (const n of tachesVisibles()) if (n.statut !== "fait") g[periodeTache(n)].push(n);
   for (const p of Object.keys(g)) g[p] = p === "sans" ? g[p].sort((a, b) => str(b.maj).localeCompare(str(a.maj))).map(n => occ(n, "")) : g[p].map(n => occ(n, n.date)).sort(cmpOcc);
   const listes = listesACocher(), nb = Object.values(g).reduce((s, l) => s + l.length, 0);
-  let h = blocOrganiser();
+  let h = blocOrganiser(99, true);
   if (!nb && !listes.length) return h + `<div class="block"><div class="empty"><p><strong>Rien à faire pour l’instant.</strong></p><p class="muted">Ajoute une tâche avec le bouton +, ou parles-en à Claude : elle arrivera ici toute seule.</p><button class="btn sm primary" type="button" data-act="tache-nouvelle">${ICON.plus}<span>Nouvelle tâche</span></button></div></div>`;
   const bloc = (p, corps, lien = "") => `<section class="block t-groupe" id="tg-${p}"><div class="block-head"><h2 class="eyebrow${p === "retard" ? " t-late" : ""}">${esc(TITRE_PERIODE[p])}${g[p].length ? " · " + g[p].length : ""}</h2>${lien}</div>${corps}</section>`;
   const carte = l => `<div class="g-carte">${l}</div>`, ajouter = (d, soir) => `<button class="link" type="button" data-act="tache-nouvelle" data-date="${d}"${soir ? ' data-soir="1"' : ""}>Ajouter</button>`;
